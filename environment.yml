@@ -1,0 +1,26 @@
+name: ctseg
+channels:
+  - defaults
+  - conda-forge
+dependencies:
+  - python=3.13
+  - pip
+  - ipykernel
+  - jupyter
+  - pandas
+  - numpy
+  # - pytorch-cpu
+  - pytorch
+  - cudatoolkit
+  - torchvision
+  - torchinfo
+  - torchmetrics
+  - lightning
+  - tqdm
+  - optuna
+  - optuna-dashboard
+  - matplotlib
+  - seaborn
+  - pyyaml
+  - h5py
+  - mlflow
