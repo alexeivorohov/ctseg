@@ -23,11 +23,8 @@ class MultiTaskBase(L.LightningModule, OptConfigMixin):
         self.task_losses = nn.ModuleDict({name: task.loss for name, task in self.tasks_dict.items()})
         self.task_metrics = torchmetrics.MetricCollection({name: task.metric for name, task in self.tasks_dict.items()})
                 
-        self.heads = nn.ModuleDict({
-            'segmentation': SegmentationHead(hidden_dim, ),
-            'classification': ClassificationHead(),
-            'denoising': RegressionHead()
-        })
+        self.reg_head = RegressionHead(hidden_dim, )
+        # self.cls_head = ClassificationHead()
 
     @abstractmethod
     def backbone_pass(self, img: torch.Tensor) -> torch.Tensor:
@@ -52,13 +49,10 @@ class MultiTaskBase(L.LightningModule, OptConfigMixin):
             if self.heads[task_type] is not None:
                 outputs[task_name] = self.heads[task_type](features)
             else:
-                # It means that this task type was not supported by the model
                 pass
         return outputs
 
     def _common_step(self, batch: BatchedScan, stage: str) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
-        # Permute scans from (B, H, W, C) to (B, C, H, W) to match model expectations
-        scans = batch.scans.permute(0, 3, 1, 2)
 
         # The tasks to perform are determined by the masks/targets available in the batch
         # In BatchedScan, mask_names is Dict[int, str]

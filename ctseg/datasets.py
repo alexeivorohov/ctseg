@@ -10,7 +10,7 @@ import torchvision.transforms as transforms
 from PIL import Image
 
 from ._globals_ import SEGM_MASKS_ALL, DATA_PATH, SEGM_MASKS_ORDER
-from .data_types import CTScan, BatchedScan
+from .data_types import CTScan, MultiTask
 from .utils import LazyLoadersMixin
 
 class CTDataset(Dataset, LazyLoadersMixin):
@@ -29,6 +29,7 @@ class CTDataset(Dataset, LazyLoadersMixin):
             source: str,
             augmentations: Optional[Dict[str, List[callable]]] = None,
             split: str = None,
+            task_name: str = 'segmentation',
         ):
         """
         :param source: Name of the HDF5 file in the data directory.
@@ -41,9 +42,12 @@ class CTDataset(Dataset, LazyLoadersMixin):
         :param split: The name of the data split to use (e.g., 'train', 'val', 'test').
             If None, all data is used.
         :type split: str
+        :param task_name: The name for the task, used to structure the output `MultiTask` object.
+        :type task_name: str
         """
         
         self.mask_names = SEGM_MASKS_ORDER
+        self.task_name = task_name
 
         source_path: pathlib.Path = DATA_PATH / source
         assert source_path.exists(), f'File {source_path.absolute()} does not exist'
@@ -75,7 +79,7 @@ class CTDataset(Dataset, LazyLoadersMixin):
         self.masks = self.h5_file['masks']
         self.sources = self.h5_file['source']
         self.scan_ids = self.h5_file['scan_id']
-        self.collate_fn = BatchedScan.collate
+        self.collate_fn = MultiTask.collate_fn
 
     def __getstate__(self):
         """Return state for pickling, excluding the unpickleable HDF5 file handle."""
@@ -100,13 +104,13 @@ class CTDataset(Dataset, LazyLoadersMixin):
         """Returns the number of samples in the dataset."""
         return len(self.indices)
 
-    def __getitem__(self, idx: int) -> CTScan:
+    def __getitem__(self, idx: int) -> MultiTask:
         """
         Retrieves a sample from the dataset at the specified index.
         :param idx: The index of the sample to retrieve.
         :type idx: int
-        :return: A CTScan object containing the scan, masks, and metadata.
-        :rtype: CTScan
+        :return: A MultiTask object containing the scan and masks as a mini-batch of size 1.
+        :rtype: MultiTask
         """
         real_idx = self.indices[idx]
         scan_np = self.images[real_idx, ...]
@@ -119,13 +123,12 @@ class CTDataset(Dataset, LazyLoadersMixin):
         if self.struct_augmentations or self.channel_augmentations:
             scan_tensor, masks_tensor = self._augmentation(scan_tensor, masks_tensor)
         
-        
-        return CTScan(
-            scan=scan_tensor,
-            masks=masks_tensor,
-            source=self.sources[real_idx].decode('utf-8'),
-            scan_id=self.scan_ids[real_idx],
-            mask_names=self.mask_names
+        return MultiTask(
+            src=scan_tensor.unsqueeze(0),
+            tgt={self.task_name: masks_tensor.unsqueeze(0)},
+            task_mapping={self.task_name: torch.tensor([0], dtype=torch.long)},
+            origin=[self.sources[real_idx].decode('utf-8')],
+            scan_ids=[self.scan_ids[real_idx]]
         )
     
     def set_augmentations(
@@ -253,14 +256,14 @@ class CTCropDataset(CTDataset):
         """Returns the total number of cropped samples."""
         return len(self.original_indices) * self.n_positions
 
-    def __getitem__(self, idx: int) -> CTScan:
+    def __getitem__(self, idx: int) -> MultiTask:
         """
         Retrieves a cropped sample from the dataset.
         The index deterministically selects an original image and a crop position.
         :param idx: The index of the cropped sample to retrieve.
         :type idx: int
-        :return: A CTScan object containing the cropped scan, masks, and metadata.
-        :rtype: CTScan
+        :return: A MultiTask object containing the cropped scan and masks as a mini-batch of size 1.
+        :rtype: MultiTask
         """
         if idx >= self.__len__():
             raise IndexError("Index out of range")
@@ -292,11 +295,10 @@ class CTCropDataset(CTDataset):
         if self.struct_augmentations or self.channel_augmentations:
             scan_tensor, masks_tensor = self._augmentation(scan_tensor, masks_tensor)
         
-        
-        return CTScan(
-            scan=scan_tensor,
-            masks=masks_tensor,
-            source=self.sources[real_h5_idx].decode('utf-8'),
-            scan_id=self.scan_ids[real_h5_idx],
-            mask_names=self.mask_names
+        return MultiTask(
+            src=scan_tensor.unsqueeze(0),
+            tgt={self.task_name: masks_tensor.unsqueeze(0)},
+            task_mapping={self.task_name: torch.tensor([0], dtype=torch.long)},
+            origin=[self.sources[real_h5_idx].decode('utf-8')],
+            scan_ids=[self.scan_ids[real_h5_idx]]
         )

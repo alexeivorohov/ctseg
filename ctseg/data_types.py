@@ -161,3 +161,86 @@ class BatchedScan:
             mask_names=mask_names,
             attn_masks=batched_attn_masks
         )
+
+@dataclass
+class MultiTask:
+    """
+    Handles seamless passing of different datasets and tasks through the model.
+    Each instance can be seen as a mini-batch for one or more tasks.
+    """
+    src: torch.Tensor
+    """Input data, typically a tensor of shape (B, C, H, W) for a batch of images."""
+
+    tgt: Dict[str, torch.Tensor]
+    """A dictionary where keys are task names and values are the corresponding target tensors."""
+
+    task_mapping: Dict[str, torch.Tensor]
+    """
+    Logical masks or indices for the batch dimension, mapping extracted features to relevant heads.
+    For each task, it specifies which items in the batch belong to it.
+    """
+    origin: List[str]
+    """List of strings which indicate origin of the data"""
+    scan_ids: List[int]
+    """List of B scan IDs"""
+
+    masks: Optional[torch.Tensor] = None
+    """Optional padding mask, if required."""
+
+    @classmethod
+    def collate_fn(cls, tasks: List['MultiTask']) -> 'MultiTask':
+        """
+        Collates a list of MultiTask objects by concatenating them along the batch dimension.
+        """
+        if not tasks:
+            raise ValueError("Cannot collate an empty list of tasks.")
+
+        # 1. Concatenate sources
+        sources = torch.cat([task.src for task in tasks], dim=0)
+
+        # 2. Handle targets and task_mapping
+        all_task_names = set(key for task in tasks for key in task.tgt.keys())
+
+        collated_targets: Dict[str, List[torch.Tensor]] = {name: [] for name in all_task_names}
+        collated_mappings: Dict[str, List[torch.Tensor]] = {name: [] for name in all_task_names}
+
+        current_pos = 0
+        for task in tasks:
+            batch_size = task.src.shape[0]
+            for task_name in task.tgt.keys():
+                collated_targets[task_name].append(task.tgt[task_name])
+                # Offset the indices in task_mapping
+                collated_mappings[task_name].append(task.task_mapping[task_name] + current_pos)
+            current_pos += batch_size
+
+        final_targets = {
+            name: torch.cat(tensors, dim=0)
+            for name, tensors in collated_targets.items() if tensors
+        }
+        
+        task_mapping = {
+            name: torch.cat(tensors, dim=0)
+            for name, tensors in collated_mappings.items() if tensors
+        }
+
+        # 3. Handle metadata
+        origin = [s for task in tasks for s in task.origin]
+        scan_ids_list = [sid for task in tasks for sid in task.scan_ids]
+
+        # 4. Handle masks
+        collated_masks = None
+        has_masks = [task.masks is not None for task in tasks]
+
+        if all(has_masks):
+            collated_masks = torch.cat([task.masks for task in tasks], dim=0)
+        elif any(has_masks):
+            raise ValueError("When using masks with MultiTask, all collated items must have a 'masks' tensor.")
+
+        return cls(
+            src=sources,
+            tgt=final_targets,
+            task_mapping=task_mapping,
+            origin=origin,
+            scan_ids=scan_ids_list,
+            masks=collated_masks
+        )

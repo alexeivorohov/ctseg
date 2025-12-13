@@ -8,7 +8,7 @@ import pathlib
 from torch.utils.data import DataLoader
 
 from ctseg.datasets import CTDataset, CTCropDataset
-from ctseg.data_types import CTScan
+from ctseg.data_types import MultiTask
 from ctseg._globals_ import DATA_PATH, SEGM_MASKS_ORDER
 
 class TestDatasets(unittest.TestCase):
@@ -66,15 +66,21 @@ class TestDatasets(unittest.TestCase):
         self.assertEqual(len(test_dataset), 5)
 
     def test_ctdataset_getitem(self):
-        """Test if __getitem__ returns a valid CTScan object."""
+        """Test if __getitem__ returns a valid MultiTask object."""
         dataset = CTDataset(source=self.h5_filename)
         item = dataset[0]
         
-        self.assertIsInstance(item, CTScan)
-        self.assertEqual(item.scan.shape, (self.img_channels, self.img_height, self.img_width))
-        self.assertEqual(item.masks.shape, (self.mask_channels, self.img_height, self.img_width))
-        self.assertIsInstance(item.source, str)
-        self.assertIsInstance(item.scan_id, np.int32)
+        self.assertIsInstance(item, MultiTask)
+        self.assertEqual(item.src.shape, (1, self.img_channels, self.img_height, self.img_width))
+        self.assertIn(dataset.task_name, item.tgt)
+        self.assertEqual(item.tgt[dataset.task_name].shape, (1, self.mask_channels, self.img_height, self.img_width))
+        self.assertIsInstance(item.origin, list)
+        self.assertEqual(len(item.origin), 1)
+        self.assertIsInstance(item.scan_ids, list)
+        self.assertEqual(len(item.scan_ids), 1)
+        self.assertIn(dataset.task_name, item.task_mapping)
+        self.assertEqual(item.task_mapping[dataset.task_name].tolist(), [0])
+
 
     def test_ctdataset_dataloader_multiprocessing(self):
         """Test if CTDataset works with DataLoader and multiprocessing."""
@@ -84,13 +90,15 @@ class TestDatasets(unittest.TestCase):
         
         try:
             for batch in loader:
-                # Scans should now be (B, C, H, W)
-                self.assertEqual(batch.scans.shape, (4, self.img_channels, self.img_height, self.img_width))
+                self.assertIsInstance(batch, MultiTask)
+                self.assertEqual(batch.src.shape, (4, self.img_channels, self.img_height, self.img_width))
                 
-                # Masks should now be (B, N, H, W)
-                self.assertIsInstance(batch.masks, torch.Tensor)
+                self.assertIn(dataset.task_name, batch.tgt)
                 num_masks = len(dataset.mask_names)
-                self.assertEqual(batch.masks.shape, (4, num_masks, self.img_height, self.img_width))
+                self.assertEqual(batch.tgt[dataset.task_name].shape, (4, num_masks, self.img_height, self.img_width))
+                
+                self.assertEqual(len(batch.origin), 4)
+                self.assertEqual(len(batch.scan_ids), 4)
                 break # Just check one batch
         except Exception as e:
             self.fail(f"DataLoader with multiprocessing failed: {e}")
@@ -112,13 +120,13 @@ class TestDatasets(unittest.TestCase):
         crop_dataset = CTCropDataset(source=self.h5_filename, crop_fraction=crop_fraction)
         item = crop_dataset[0] # First crop of the first image
         
-        self.assertIsInstance(item, CTScan)
-        self.assertEqual(item.scan.shape, (self.img_channels, crop_h, crop_w))
-        self.assertEqual(item.masks.shape, (self.mask_channels, crop_h, crop_w))
+        self.assertIsInstance(item, MultiTask)
+        self.assertEqual(item.src.shape, (1, self.img_channels, crop_h, crop_w))
+        self.assertEqual(item.tgt[crop_dataset.task_name].shape, (1, self.mask_channels, crop_h, crop_w))
         
         # Test an index that corresponds to a different crop position
         item_pos_2 = crop_dataset[1] 
-        self.assertEqual(item_pos_2.scan.shape, (self.img_channels, crop_h, crop_w))
+        self.assertEqual(item_pos_2.src.shape, (1, self.img_channels, crop_h, crop_w))
 
 
 if __name__ == '__main__':
