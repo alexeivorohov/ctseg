@@ -2,6 +2,7 @@ import h5py
 import numpy as np
 import pathlib
 from typing import Dict, Tuple
+import argparse
 
 RAW_PATH = pathlib.Path("/home/student/Projects/ctseg/data/raw/")
 PROCESSED_PATH = pathlib.Path("/home/student/Projects/ctseg/data/processed/")
@@ -15,7 +16,7 @@ ALL_TEST_DATA = {
     "medseg": ("test_images_medseg.npy", None)
 }
 
-def process_data(source: Dict[str, Tuple[str, str]], output_filename: str, num_mask_channels: int = 2):
+def to_hdf5(source: Dict[str, Tuple[str, str]], output_filename: str, num_mask_channels: int = 4):
     """
     Converts and combines multiple .npy data sources into a single HDF5 file.
     If a mask file is None, placeholder zero masks will be created.
@@ -85,10 +86,12 @@ def process_data(source: Dict[str, Tuple[str, str]], output_filename: str, num_m
         print(f"  - scan_id: {hf['scan_id'].shape}, {hf['scan_id'].dtype}")
 
 if __name__ == "__main__":
+    
+
     NUM_MASK_CHANNELS = 4
     
     # Process training data with masks
-    process_data(ALL_TRAIN_DATA, "ct_scans_train.h5", num_mask_channels=NUM_MASK_CHANNELS)
+    to_hdf5(ALL_TRAIN_DATA, "ct_scans_train.h5", num_mask_channels=NUM_MASK_CHANNELS)
     
     # Process test data, creating placeholder masks
-    process_data(ALL_TEST_DATA, "ct_scans_test.h5", num_mask_channels=NUM_MASK_CHANNELS)
+    to_hdf5(ALL_TEST_DATA, "ct_scans_test.h5", num_mask_channels=NUM_MASK_CHANNELS)

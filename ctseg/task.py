@@ -1,4 +1,4 @@
-from typing import Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable, Dict
 import torch.nn as nn
 import torchmetrics
 
@@ -12,9 +12,9 @@ class Task(Protocol):
     metric: torchmetrics.Metric
 
 class MultiClassSegmentationTask:
-    def __init__(self, num_classes: int, loss_type: str = 'CrossEntropy', loss_params: dict = None):
+    def __init__(self, classes: Dict[int, str], loss_type: str = 'CrossEntropy', loss_params: dict = None):
         self.name = 'multi_class_segmentation'
-        self.num_classes = num_classes
+        self.num_classes = classes
         if loss_params is None:
             loss_params = {}
         
@@ -27,7 +27,7 @@ class MultiClassSegmentationTask:
         else:
             raise ValueError(f"Unsupported loss type for multiclass segmentation: {loss_type}")
 
-        self.metric = torchmetrics.JaccardIndex(task='multiclass', num_classes=num_classes)
+        self.metric = torchmetrics.JaccardIndex(task='multiclass', num_classes=classes)
 
     def __repr__(self):
         return f"MultiClassSegmentationTask(num_classes={self.num_classes})"

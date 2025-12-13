@@ -12,13 +12,20 @@ SEGM_MASKS_ALL = [
     'lungs other',
 ]
 
+SEGM_MASKS_ORDER = {
+    0: 'background',
+    1: 'ground glass',
+    2: 'consolidations',
+    3: 'lungs other'
+}
+
 SEGM_MASKS_PREDICT = [
     'consolidations',
     'ground'
 ]
 
 ALL_TASKS = {
-    'segmentation': MultiClassSegmentationTask(num_classes=len(SEGM_MASKS_ALL)),
+    'segmentation': MultiClassSegmentationTask(classes=len(SEGM_MASKS_ALL)),
     'denoising': DenoisingTask(),
     'classification': ClassificationTask(),
 }

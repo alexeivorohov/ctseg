@@ -13,16 +13,35 @@ from .data_types import CTScan, BatchedScan
 from .utils import LazyLoadersMixin
 
 class CTDataset(Dataset, LazyLoadersMixin):
-    def __init__(self, source: str, mask_names: List[str] = None, augmentation: Optional[Any] = None):
-        if mask_names is None:
-            mask_names = SEGM_MASKS_ALL
-        source = DATA_PATH / source
+    
+    def __init__(
+            self, 
+            source: str, 
+            augmentation: Optional[Any] = None, 
+            split: str = None,
+        ):
+        
+        self.mask_names = SEGM_MASKS_ALL
+
+        source: pathlib.Path = DATA_PATH / source
         assert source.exists(), f'File {source.absolute()} does not exist'
         self.h5_path = source
-        self.mask_names = mask_names
         self.augmentation = augmentation
         
         self.h5_file = h5py.File(self.h5_path, 'r')
+        
+        self.indices = np.arange(self.h5_file['images'].shape[0])
+        if split:
+            if 'split' not in self.h5_file:
+                raise ValueError(f"'split' column not found in {self.h5_path}")
+            
+            splits_from_file = self.h5_file['split'][:]
+            self.indices = np.where(splits_from_file == split.encode('utf-8'))[0]
+            
+            if len(self.indices) == 0:
+                available_splits = np.unique([s.decode('utf-8') for s in splits_from_file])
+                print(f"Warning: No samples found for split '{split}'. Available splits: {available_splits}")
+
         self.images = self.h5_file['images']
         self.masks = self.h5_file['masks']
         self.sources = self.h5_file['source']
@@ -30,11 +49,12 @@ class CTDataset(Dataset, LazyLoadersMixin):
         self.collate_fn = BatchedScan.collate
 
     def __len__(self):
-        return self.images.shape[0]
+        return len(self.indices)
 
     def __getitem__(self, idx: int) -> CTScan:
-        scan_np = self.images[idx, ...]
-        masks_np = self.masks[idx, ...]
+        real_idx = self.indices[idx]
+        scan_np = self.images[real_idx, ...]
+        masks_np = self.masks[real_idx, ...]
         
         scan_tensor = torch.from_numpy(scan_np).permute(2, 0, 1).float()
         
@@ -75,15 +95,16 @@ class CTDataset(Dataset, LazyLoadersMixin):
         return CTScan(
             scan=scan_tensor,
             masks=masks_dict,
-            source=self.sources[idx].decode('utf-8'),
-            scan_id=self.scan_ids[idx],
+            source=self.sources[real_idx].decode('utf-8'),
+            scan_id=self.scan_ids[real_idx],
             mask_names=self.mask_names
         )
 
     def get_scan(self, idx: int, as_tensor: bool = True) -> CTScan:
         """Fetches a single CTScan object by index without augmentation."""
-        scan_data = self.images[idx, ...]
-        masks_data = self.masks[idx, ...]
+        real_idx = self.indices[idx]
+        scan_data = self.images[real_idx, ...]
+        masks_data = self.masks[real_idx, ...]
         
         masks_dict = {name: masks_data[..., i] for i, name in enumerate(self.mask_names)}
 
@@ -97,8 +118,8 @@ class CTDataset(Dataset, LazyLoadersMixin):
         return CTScan(
             scan=scan_data,
             masks=masks_dict,
-            source=self.sources[idx].decode('utf-8'),
-            scan_id=self.scan_ids[idx],
+            source=self.sources[real_idx].decode('utf-8'),
+            scan_id=self.scan_ids[real_idx],
             mask_names=self.mask_names
         )
 
@@ -113,19 +134,19 @@ class CTCropDataset(CTDataset):
     # TODO: Implement random resized crop logic
     pass
 
-from ._globals_ import SEGM_MASKS_ALL, DATA_PATH, TASK
 
 class MultiClassCTDataset(CTDataset):
-    def __init__(self, source: str, augmentation: Optional[Any] = None):
+    def __init__(self, source: str, augmentation: Optional[Any] = None, split: str = None):
         # The mask_names are fixed for this dataset type, corresponding to the order of classes
-        super().__init__(source=source, mask_names=SEGM_MASKS_ALL, augmentation=augmentation)
-        self.task_name = TASK.name
+        super().__init__(source=source, mask_names=SEGM_MASKS_ALL, augmentation=augmentation, split=split)
+        # self.task_name = TASK.name
 
     def __getitem__(self, idx: int) -> CTScan:
         # Almost the same as parent, but we need to combine masks before augmentation
         # to ensure geometric augmentations are applied correctly to the combined mask.
-        scan_np = self.images[idx, ...]
-        masks_np = self.masks[idx, ...] # Shape: [H, W, C]
+        real_idx = self.indices[idx]
+        scan_np = self.images[real_idx, ...]
+        masks_np = self.masks[real_idx, ...] # Shape: [H, W, C]
         
         # Combine masks into a single multiclass mask
         # We take argmax along the channel dimension. Shape: [H, W]
@@ -142,8 +163,8 @@ class MultiClassCTDataset(CTDataset):
         return CTScan(
             scan=scan_tensor,
             masks={self.task_name: mask_tensor.long()}, # Use .long() for CrossEntropyLoss
-            source=self.sources[idx].decode('utf-8'),
-            scan_id=self.scan_ids[idx],
+            source=self.sources[real_idx].decode('utf-8'),
+            scan_id=self.scan_ids[real_idx],
             mask_names=[self.task_name]
         )
 
