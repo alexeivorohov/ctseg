@@ -1,0 +1,17 @@
+name: ctseg
+
+conda_env: environment.yml
+
+entry_points:
+  main:
+    command: "conda run -n ctseg python scripts/train.py"
+  train:
+    command: "conda run -n ctseg python scripts/train.py"
+  search:
+    command: "conda run -n ctseg python scripts/search.py"
+  predict:
+    command: "conda run -n ctseg python scripts/predict.py"
+  process_data:
+    command: "conda run -n ctseg python scripts/process_data.py"
+  ablation:
+    command: "conda run -n ctseg python scripts/ablation.py"

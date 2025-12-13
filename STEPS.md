@@ -1,0 +1,19 @@
+- [X] Datatypes
+- [X] Data processing and load, dataset
+- [X] Model class
+- [X] Patch encoder/decoder
+- [X] MultiTaskDecoder
+- [X] Minimal model test
+- [X] Training script
+- [X] MLflow itegration
+- [ ] **Cwin base**: Implement the core `Cwin-Segm` model with the modified Swin blocks as described in `model.md`.
+- [ ] **Ablation script**: Create a script to study the impact of different model components, such as:
+    - Depthwise separable convolutions vs. standard convolutions.
+    - Impact of the cross-attention-like mechanism in Swin blocks.
+    - Performance of single vs. multiple segmentation towers.
+- [ ] **Prediction script**: A script to load a trained model and run inference on new, unseen images, and save the segmentation masks.
+- [ ] **Experiments**: Conduct experiments as outlined in `model.md`:
+    - Pre-training on an image restoration task (e.g., on CIFAR-10).
+    - Fine-tuning on the medical CT image segmentation task.
+    - Experiment with single vs. multiple segmentation towers.
+    - Investigate shared layers between GEN and SEG towers.

@@ -1,0 +1,70 @@
+mlflow:
+  tracking_uri: sqlite:///mlflow.db
+  experiment_name: CT_Segmentation_Experiment
+
+datasets:
+  - name: CTDataset
+
+    loader:
+      batch_size: 16
+      num_workers: 4
+      shuffle: True
+  - name: CTDataset
+    split: val
+    source: ct_scans_train.h5
+    params:
+      use_agumentation: False
+    loader:
+      batch_size: 8
+      num_workers: 4
+      shuffle: False # Typically do not shuffle validation data
+
+trainer:
+  epochs: 50
+  accelerator: auto
+  strategy: auto
+  devices: auto
+  precision: 'bf16-mixed'
+  log_every_n_steps: 20
+
+optimizer:
+  name: AdamW
+  params:
+    lr: 0.0001
+    weight_decay: 0.0001
+
+# scheduler:
+#   name: ReduceLROnPlateau
+#   params:
+#     mode: min
+#     factor: 0.1
+#     patience: 10
+
+augmentations:
+  - name: RandomHorizontalFlip
+    params:
+      p: 0.5
+  - name: RandomVerticalFlip
+    params:
+      p: 0.5
+  - name: RandomRotation
+    params:
+      degrees: 15
+  - name: ColorJitter
+    params:
+      brightness: 0.2
+      contrast: 0.2
+
+callbacks:
+  - name: EarlyStopping
+    params:
+      monitor: val_total_loss
+      patience: 5
+      mode: min
+  - name: SWA
+    params:
+      swa_lrs: 0.001
+
+loss: IoU
+loss_params:
+  smooth: 0.001

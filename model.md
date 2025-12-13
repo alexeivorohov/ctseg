@@ -1,12 +1,12 @@
 ## Cwin-Segm
 
-Cwin-Segm is a novel Transformer model for image multi-segmentation task.
+Swin-Segm is a novel Transformer model for image multi-segmentation task.
 
-It is inspired by swin-unet, but has following inprovements:
+It is inspired by swin/swin-unet, but has following inprovements:
 
 **Input layer:**
 
-To for enhancing generalization and perfomance on input (patch partition) layer, this model uses depthwise separable convolutions.
+To enhance generalization and perfomance on input (patch partition/encoding) layer, this model uses depthwise separable convolutions.
 
 **Core model:**
 
