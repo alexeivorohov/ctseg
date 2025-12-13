@@ -57,14 +57,28 @@ class MultiTaskBase(L.LightningModule, OptConfigMixin):
         return outputs
 
     def _common_step(self, batch: BatchedScan, stage: str) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
+        # Permute scans from (B, H, W, C) to (B, C, H, W) to match model expectations
+        scans = batch.scans.permute(0, 3, 1, 2)
+
         # The tasks to perform are determined by the masks/targets available in the batch
-        available_tasks = [name for name in batch.mask_names if name in self.task_names]
+        # In BatchedScan, mask_names is Dict[int, str]
+        available_tasks = [name for name in batch.mask_names.values() if name in self.task_names]
         if not available_tasks:
             return torch.tensor(0.0, device=self.device), {}
 
-        preds = self.forward(batch.scans, tasks=available_tasks)
+        preds = self.forward(scans, tasks=available_tasks)
         
         task_losses_dict = {}
+        
+        # Create a reverse mapping from name to index
+        mask_name_to_idx = {name: i for i, name in batch.mask_names.items()}
+        
+        # Permute masks from (B, H, W, N) to (B, N, H, W)
+        if batch.masks.ndim == 4:
+            permuted_masks = batch.masks.permute(0, 3, 1, 2)
+        else: # Should not happen if collate is used
+            permuted_masks = batch.masks
+
         for task_name in available_tasks:
             if task_name not in preds: continue
 
@@ -72,7 +86,10 @@ class MultiTaskBase(L.LightningModule, OptConfigMixin):
             metric = self.task_metrics[task_name]
             
             task_pred = preds[task_name]
-            task_target = batch.masks[task_name]
+
+            # Get the corresponding mask slice from the permuted tensor
+            task_idx = mask_name_to_idx[task_name]
+            task_target = permuted_masks[:, task_idx:task_idx+1, :, :] # Shape (B, 1, H, W)
 
             # Adjust target shape for different losses
             if isinstance(loss_func, nn.CrossEntropyLoss):

@@ -1,5 +1,6 @@
 from typing import Optional, Any, List, Dict, Tuple
 import pathlib
+import logging
 
 import numpy as np
 import torch
@@ -8,25 +9,53 @@ import h5py
 import torchvision.transforms as transforms
 from PIL import Image
 
-from ._globals_ import SEGM_MASKS_ALL, DATA_PATH
+from ._globals_ import SEGM_MASKS_ALL, DATA_PATH, SEGM_MASKS_ORDER
 from .data_types import CTScan, BatchedScan
 from .utils import LazyLoadersMixin
 
 class CTDataset(Dataset, LazyLoadersMixin):
+    """PyTorch Dataset for loading CT scans and masks from an HDF5 file.
+    This dataset is designed to work with HDF5 files containing 'images', 'masks',
+    and other metadata. It supports splitting data into subsets (e.g., train, val)
+    and applying data augmentations.
+
+    To support multiprocessing in DataLoader, it handles pickling and unpickling
+    of the dataset object, ensuring that the HDF5 file is re-opened in each worker process.
+    Example: https://discuss.pytorch.org/t/hdf5-multi-threaded-alternative/6189/2
+    """
     
     def __init__(
-            self, 
-            source: str, 
-            augmentation: Optional[Any] = None, 
+            self,
+            source: str,
+            augmentations: Optional[Dict[str, List[callable]]] = None,
             split: str = None,
         ):
+        """
+        :param source: Name of the HDF5 file in the data directory.
+        :type source: str
+        :param augmentations: A dictionary with 'structural' and 'channel' keys,
+            containing lists of augmentation callables. Structural augmentations
+            are applied to both scans and masks, while channel augmentations
+            are applied only to scans.
+        :type augmentations: Optional[Dict[str, List[callable]]]
+        :param split: The name of the data split to use (e.g., 'train', 'val', 'test').
+            If None, all data is used.
+        :type split: str
+        """
         
-        self.mask_names = SEGM_MASKS_ALL
+        self.mask_names = SEGM_MASKS_ORDER
 
-        source: pathlib.Path = DATA_PATH / source
-        assert source.exists(), f'File {source.absolute()} does not exist'
-        self.h5_path = source
-        self.augmentation = augmentation
+        source_path: pathlib.Path = DATA_PATH / source
+        assert source_path.exists(), f'File {source_path.absolute()} does not exist'
+        self.h5_path = source_path
+        
+        self.struct_augmentations = None
+        self.channel_augmentations = None
+        if augmentations:
+            self.set_augmentations(
+                structural=augmentations.get('structural', []),
+                channel=augmentations.get('channel', [])
+            )
         
         self.h5_file = h5py.File(self.h5_path, 'r')
         
@@ -40,7 +69,7 @@ class CTDataset(Dataset, LazyLoadersMixin):
             
             if len(self.indices) == 0:
                 available_splits = np.unique([s.decode('utf-8') for s in splits_from_file])
-                print(f"Warning: No samples found for split '{split}'. Available splits: {available_splits}")
+                logging.warning(f"No samples found for split '{split}'. Available splits: {available_splits}")
 
         self.images = self.h5_file['images']
         self.masks = self.h5_file['masks']
@@ -48,136 +77,226 @@ class CTDataset(Dataset, LazyLoadersMixin):
         self.scan_ids = self.h5_file['scan_id']
         self.collate_fn = BatchedScan.collate
 
+    def __getstate__(self):
+        """Return state for pickling, excluding the unpickleable HDF5 file handle."""
+        state = self.__dict__.copy()
+        state['h5_file'] = None
+        state['images'] = None
+        state['masks'] = None
+        state['sources'] = None
+        state['scan_ids'] = None
+        return state
+
+    def __setstate__(self, state):
+        """Restore state from pickling, re-opening the HDF5 file."""
+        self.__dict__.update(state)
+        self.h5_file = h5py.File(self.h5_path, 'r')
+        self.images = self.h5_file['images']
+        self.masks = self.h5_file['masks']
+        self.sources = self.h5_file['source']
+        self.scan_ids = self.h5_file['scan_id']
+
     def __len__(self):
+        """Returns the number of samples in the dataset."""
         return len(self.indices)
 
     def __getitem__(self, idx: int) -> CTScan:
+        """
+        Retrieves a sample from the dataset at the specified index.
+        :param idx: The index of the sample to retrieve.
+        :type idx: int
+        :return: A CTScan object containing the scan, masks, and metadata.
+        :rtype: CTScan
+        """
         real_idx = self.indices[idx]
         scan_np = self.images[real_idx, ...]
         masks_np = self.masks[real_idx, ...]
         
+        # to torch tensor, shape (C, H, W) for scan and (N, H, W) for masks for augmentation
         scan_tensor = torch.from_numpy(scan_np).permute(2, 0, 1).float()
+        masks_tensor = torch.from_numpy(masks_np).permute(2, 0, 1).float()
+
+        if self.struct_augmentations or self.channel_augmentations:
+            scan_tensor, masks_tensor = self._augmentation(scan_tensor, masks_tensor)
         
-        masks_list = [torch.from_numpy(masks_np[..., i]).unsqueeze(0).float() for i in range(masks_np.shape[-1])]
-        masks_tensor = torch.cat(masks_list, dim=0)
-
-        if self.augmentation:
-            # Separate color transformations from geometric/structural ones
-            color_transforms = []
-            other_transforms = []
-            if isinstance(self.augmentation, transforms.Compose):
-                for t in self.augmentation.transforms:
-                    if isinstance(t, (transforms.ColorJitter, transforms.GaussianBlur, transforms.Grayscale)):
-                        color_transforms.append(t)
-                    else:
-                        other_transforms.append(t)
-            else: # Handle single transform case
-                t = self.augmentation
-                if isinstance(t, (transforms.ColorJitter, transforms.GaussianBlur, transforms.Grayscale)):
-                    color_transforms.append(t)
-                else:
-                    other_transforms.append(t)
-
-            # Apply geometric transforms to image and mask together
-            if other_transforms:
-                other_pipeline = transforms.Compose(other_transforms)
-                stacked = torch.cat((scan_tensor, masks_tensor), dim=0)
-                transformed_stacked = other_pipeline(stacked)
-                scan_tensor, masks_tensor = torch.split(transformed_stacked, [scan_tensor.shape[0], masks_tensor.shape[0]], dim=0)
-
-            # Apply color transforms only to the scan
-            if color_transforms:
-                color_pipeline = transforms.Compose(color_transforms)
-                scan_tensor = color_pipeline(scan_tensor)
-
-        masks_dict = {name: masks_tensor[i].unsqueeze(0) for i, name in enumerate(self.mask_names)}
-
+        
         return CTScan(
             scan=scan_tensor,
-            masks=masks_dict,
+            masks=masks_tensor,
             source=self.sources[real_idx].decode('utf-8'),
             scan_id=self.scan_ids[real_idx],
             mask_names=self.mask_names
         )
-
-    def get_scan(self, idx: int, as_tensor: bool = True) -> CTScan:
-        """Fetches a single CTScan object by index without augmentation."""
-        real_idx = self.indices[idx]
-        scan_data = self.images[real_idx, ...]
-        masks_data = self.masks[real_idx, ...]
+    
+    def set_augmentations(
+            self, 
+            structural: List[callable],
+            channel: List[callable],
+            ):
+        """Initialises structural and channel augmentation pipelines.
         
-        masks_dict = {name: masks_data[..., i] for i, name in enumerate(self.mask_names)}
+        :param structural: List of augmentations to be applied to both scan and masks.
+        :type structural: List[callable]
+        :param channel: List of augmentations to be applied to scan only.
+        :type channel: List[callable]
+        """
+        if structural:
+            self.struct_augmentations = transforms.Compose(structural)
+        if channel:
+            self.channel_augmentations = transforms.Compose(channel)
 
-        if as_tensor:
-            scan_data = torch.from_numpy(scan_data).permute(2, 0, 1).float()
-            masks_dict = {
-                name: torch.from_numpy(mask).unsqueeze(0).float()
-                for name, mask in masks_dict.items()
-            }
+    def _augmentation(self, scan_tensor: torch.Tensor, masks_tensor: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Applies augmentations to a scan and its corresponding masks.
+        :param scan_tensor: The input scan tensor with shape (C, H, W).
+        :type scan_tensor: torch.Tensor
+        :param masks_tensor: The input masks tensor with shape (N, H, W).
+        :type masks_tensor: torch.Tensor
+        :return: A tuple containing the augmented scan and masks tensors.
+        :rtype: Tuple[torch.Tensor, torch.Tensor]
+        """
 
+        if self.struct_augmentations:
+            # stack scan and masks, assumes channel-first (C, H, W)
+            stacked = torch.cat((scan_tensor, masks_tensor), dim=0)
+            transformed_stacked = self.struct_augmentations(stacked)
+            scan_tensor, masks_tensor = torch.split(transformed_stacked, [scan_tensor.shape[0], masks_tensor.shape[0]], dim=0)
+
+        if self.channel_augmentations:
+            scan_tensor = self.channel_augmentations(scan_tensor)
+            
+        return scan_tensor, masks_tensor
+
+    def get_scan(self, idx: int, augmented: bool = False) -> CTScan:
+        """
+        Fetches a single CTScan object by index.
+        :param idx: The index of the scan to fetch.
+        :type idx: int
+        :param augmented: If True, applies augmentations if they are defined. Defaults to False.
+        :type augmented: bool
+        :return: A CTScan object.
+        :rtype: CTScan
+        """
+        real_idx = self.indices[idx]
+        scan_np = self.images[real_idx, ...]
+        masks_np = self.masks[real_idx, ...]
+        
+        # to torch tensor, shape (C, H, W) for scan and (N, H, W) for masks for augmentation
+        scan_tensor = torch.from_numpy(scan_np).permute(2, 0, 1).float()
+        masks_tensor = torch.from_numpy(masks_np).permute(2, 0, 1).float()
+
+        if augmented and (self.struct_augmentations or self.channel_augmentations):
+            scan_tensor, masks_tensor = self._augmentation(scan_tensor, masks_tensor)
+        
+        
         return CTScan(
-            scan=scan_data,
-            masks=masks_dict,
+            scan=scan_tensor,
+            masks=masks_tensor,
             source=self.sources[real_idx].decode('utf-8'),
             scan_id=self.scan_ids[real_idx],
             mask_names=self.mask_names
         )
 
     def __del__(self):
+        """Closes the HDF5 file handle when the object is deleted."""
         if hasattr(self, 'h5_file') and self.h5_file:
-            try:
-                self.h5_file.close()
-            except TypeError:
-                pass
+            self.h5_file.close()
                 
 class CTCropDataset(CTDataset):
-    # TODO: Implement random resized crop logic
-    pass
+    """
+    A dataset that extracts multiple smaller, deterministically-placed patches 
+    from each original CT scan.
+    
+    This dataset increases the total number of samples by a factor of the number
+    of crop positions (5). It avoids taking patches from the corners, instead
+    using the center and the center of each edge.
+    """
+    def __init__(
+        self,
+        *args: Any,
+        crop_fraction: int = 4,
+        **kwargs: Any,
+    ):
+        """
+        :param crop_fraction: The fraction of the original side length to use for the square crop.
+            For example, 4 means a crop of size (H/4, W/4). Defaults to 4.
+        :type crop_fraction: int
+        :param args: Positional arguments for the parent CTDataset constructor.
+        :param kwargs: Keyword arguments for the parent CTDataset constructor.
+        """
+        super().__init__(*args, **kwargs)
+        self.crop_fraction = crop_fraction
+        
+        # Get original image dimensions from the HDF5 dataset shape
+        H, W = self.images.shape[1:3]
+        
+        crop_h = H // self.crop_fraction
+        crop_w = W // self.crop_fraction
+        
+        # TODO: Create a better algorithm for position generation
+        # Define the 5 non-corner positions for cropping
+        self.crop_params = []
+        # Center
+        self.crop_params.append({'y': (H - crop_h) // 2, 'x': (W - crop_w) // 2, 'h': crop_h, 'w': crop_w})
+        # Top-Center
+        self.crop_params.append({'y': 0, 'x': (W - crop_w) // 2, 'h': crop_h, 'w': crop_w})
+        # Bottom-Center
+        self.crop_params.append({'y': H - crop_h, 'x': (W - crop_w) // 2, 'h': crop_h, 'w': crop_w})
+        # Center-Left
+        self.crop_params.append({'y': (H - crop_h) // 2, 'x': 0, 'h': crop_h, 'w': crop_w})
+        # Center-Right
+        self.crop_params.append({'y': (H - crop_h) // 2, 'x': W - crop_w, 'h': crop_h, 'w': crop_w})
+        
+        self.n_positions = len(self.crop_params)
+        self.original_indices = self.indices.copy()
 
-
-class MultiClassCTDataset(CTDataset):
-    def __init__(self, source: str, augmentation: Optional[Any] = None, split: str = None):
-        # The mask_names are fixed for this dataset type, corresponding to the order of classes
-        super().__init__(source=source, mask_names=SEGM_MASKS_ALL, augmentation=augmentation, split=split)
-        # self.task_name = TASK.name
+    def __len__(self) -> int:
+        """Returns the total number of cropped samples."""
+        return len(self.original_indices) * self.n_positions
 
     def __getitem__(self, idx: int) -> CTScan:
-        # Almost the same as parent, but we need to combine masks before augmentation
-        # to ensure geometric augmentations are applied correctly to the combined mask.
-        real_idx = self.indices[idx]
-        scan_np = self.images[real_idx, ...]
-        masks_np = self.masks[real_idx, ...] # Shape: [H, W, C]
+        """
+        Retrieves a cropped sample from the dataset.
+        The index deterministically selects an original image and a crop position.
+        :param idx: The index of the cropped sample to retrieve.
+        :type idx: int
+        :return: A CTScan object containing the cropped scan, masks, and metadata.
+        :rtype: CTScan
+        """
+        if idx >= self.__len__():
+            raise IndexError("Index out of range")
+            
+        original_idx_in_split = idx // self.n_positions
+        position_idx = idx % self.n_positions
         
-        # Combine masks into a single multiclass mask
-        # We take argmax along the channel dimension. Shape: [H, W]
-        multiclass_mask_np = np.argmax(masks_np, axis=-1)
+        # Get the actual HDF5 index from the parent's indices
+        real_h5_idx = self.original_indices[original_idx_in_split]
+        
+        # Load full-size data
+        scan_np = self.images[real_h5_idx, ...]
+        masks_np = self.masks[real_h5_idx, ...]
+        
+        # Get crop parameters
+        params = self.crop_params[position_idx]
+        y, x, h, w = params['y'], params['x'], params['h'], params['w']
+        
+        # Perform cropping on numpy arrays
+        scan_np_cropped = scan_np[y:y+h, x:x+w, :]
+        masks_np_cropped = masks_np[y:y+h, x:x+w, :]
+        
+        # --- The rest of this logic is from the parent's __getitem__ ---
+        
+        # to torch tensor, shape (C, H, W) for scan and (N, H, W) for masks for augmentation
+        scan_tensor = torch.from_numpy(scan_np_cropped).permute(2, 0, 1).float()
+        masks_tensor = torch.from_numpy(masks_np_cropped).permute(2, 0, 1).float()
 
-        scan_tensor = torch.from_numpy(scan_np).permute(2, 0, 1).float()
-        # Add a channel dimension for augmentation compatibility. Shape: [1, H, W]
-        mask_tensor = torch.from_numpy(multiclass_mask_np).unsqueeze(0).float()
-
-        if self.augmentation:
-            # We assume augmentations don't include color transforms for masks
-            scan_tensor, mask_tensor = self._apply_augmentations(scan_tensor, mask_tensor)
-
+        if self.struct_augmentations or self.channel_augmentations:
+            scan_tensor, masks_tensor = self._augmentation(scan_tensor, masks_tensor)
+        
+        
         return CTScan(
             scan=scan_tensor,
-            masks={self.task_name: mask_tensor.long()}, # Use .long() for CrossEntropyLoss
-            source=self.sources[real_idx].decode('utf-8'),
-            scan_id=self.scan_ids[real_idx],
-            mask_names=[self.task_name]
+            masks=masks_tensor,
+            source=self.sources[real_h5_idx].decode('utf-8'),
+            scan_id=self.scan_ids[real_h5_idx],
+            mask_names=self.mask_names
         )
-
-    def _apply_augmentations(self, scan_tensor, mask_tensor):
-        # This logic is simplified from the parent. A more robust implementation
-        # might be needed if complex, separate augmentations are used.
-        # For now, we apply all augmentations to both scan and mask, which is
-        # generally correct for geometric transforms.
-        
-        # We need to stack them for some transforms to work correctly
-        stacked = torch.cat((scan_tensor, mask_tensor), dim=0)
-        transformed_stacked = self.augmentation(stacked)
-        scan_tensor, mask_tensor = torch.split(transformed_stacked, [scan_tensor.shape[0], mask_tensor.shape[0]], dim=0)
-
-        return scan_tensor, mask_tensor
-

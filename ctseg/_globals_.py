@@ -13,10 +13,10 @@ SEGM_MASKS_ALL = [
 ]
 
 SEGM_MASKS_ORDER = {
-    0: 'background',
-    1: 'ground glass',
-    2: 'consolidations',
-    3: 'lungs other'
+    0: 'ground glass',
+    1: 'consolidations',
+    2: 'lungs other',
+    3: 'background',
 }
 
 SEGM_MASKS_PREDICT = [

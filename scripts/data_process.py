@@ -86,12 +86,11 @@ def to_hdf5(source: Dict[str, Tuple[str, str]], output_filename: str, num_mask_c
         print(f"  - scan_id: {hf['scan_id'].shape}, {hf['scan_id'].dtype}")
 
 if __name__ == "__main__":
-    
 
     NUM_MASK_CHANNELS = 4
     
     # Process training data with masks
-    to_hdf5(ALL_TRAIN_DATA, "ct_scans_train.h5", num_mask_channels=NUM_MASK_CHANNELS)
+    to_hdf5(ALL_TRAIN_DATA, "ctseg_train.h5", num_mask_channels=NUM_MASK_CHANNELS)
     
     # Process test data, creating placeholder masks
-    to_hdf5(ALL_TEST_DATA, "ct_scans_test.h5", num_mask_channels=NUM_MASK_CHANNELS)
+    to_hdf5(ALL_TEST_DATA, "ctseg_test.h5", num_mask_channels=NUM_MASK_CHANNELS)

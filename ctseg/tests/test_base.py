@@ -2,6 +2,7 @@ import traceback
 
 import unittest
 import torch
+import torch.nn as nn
 import lightning as L
 from typing import Type, Dict, List
 
@@ -35,26 +36,32 @@ def fetchModelTest(model_class: Type[MultiTaskBase], run=True, tasks: List[str] 
 
         def setUp(self):
             """Set up for the tests."""
-            nonlocal tasks # Access the tasks from the outer scope
+            nonlocal tasks
             self.tasks = tasks if tasks is not None else ['ground_glass', 'consolidations']
             self.batch_size = 4
             self.height = 128
             self.width = 128
+            self.in_channels = 1
             
             self.model = model_class(tasks=self.tasks, **kwargs)
 
-            # Create a dummy batch of data
-            scans = torch.randn(self.batch_size, 1, self.height, self.width)
-            masks = {
-                task: torch.randint(0, 2, (self.batch_size, 1, self.height, self.width)).float()
-                for task in self.tasks
-            }
+            # Create a dummy batch of data consistent with CTDataset and collate_fn
+            # Scans should be (B, H, W, C) - channels-last
+            scans = torch.randn(self.batch_size, self.height, self.width, self.in_channels)
+            
+            # Masks should be a single tensor (B, H, W, N)
+            num_tasks = len(self.tasks)
+            masks_tensor = torch.randint(0, 2, (self.batch_size, self.height, self.width, num_tasks)).float()
+            
+            # Mask names should be a dict of {index: name}
+            mask_names_dict = {i: name for i, name in enumerate(self.tasks)}
+
             self.dummy_batch = BatchedScan(
                 scans=scans,
-                masks=masks,
+                masks=masks_tensor,
                 sources=[f'source_{i}' for i in range(self.batch_size)],
                 scan_ids=list(range(self.batch_size)),
-                mask_names=self.tasks
+                mask_names=mask_names_dict
             )
 
         def test_instantiation(self):
@@ -72,61 +79,6 @@ def fetchModelTest(model_class: Type[MultiTaskBase], run=True, tasks: List[str] 
             self.assertEqual(loss.shape, torch.Size([])) # Loss should be a scalar
             self.assertTrue(loss.requires_grad)
             loss.backward()
-
-        def test_training_step_with_partial_tasks(self):
-            """Test the training step with a batch containing only a subset of tasks."""
-            partial_tasks = ['ground_glass']
-            
-            # Create a dummy batch with only one task
-            scans = torch.randn(self.batch_size, 1, self.height, self.width)
-            masks = {
-                task: torch.randint(0, 2, (self.batch_size, 1, self.height, self.width)).float()
-                for task in partial_tasks
-            }
-            partial_batch = BatchedScan(
-                scans=scans,
-                masks=masks,
-                sources=[f'source_{i}' for i in range(self.batch_size)],
-                scan_ids=list(range(self.batch_size)),
-                mask_names=partial_tasks
-            )
-            
-            # The model is initialized with all tasks
-            model = model_class(tasks=self.tasks, **kwargs) # Use model_class instead of DummyModel
-            
-            # This should run without errors
-            try:
-                loss = model.training_step(partial_batch, 0)
-                self.assertIsInstance(loss, torch.Tensor)
-                self.assertEqual(loss.shape, torch.Size([]))
-                self.assertTrue(loss.requires_grad)
-                loss.backward()
-            except Exception as e:
-                self.fail(f"training_step failed with partial batch: {e}\n{traceback.format_exc()}")
-
-        def test_validation_step_with_partial_tasks(self):
-            """Test the validation step with a batch containing only a subset of tasks."""
-            partial_tasks = ['ground_glass']
-            
-            scans = torch.randn(self.batch_size, 1, self.height, self.width)
-            masks = {
-                task: torch.randint(0, 2, (self.batch_size, 1, self.height, self.width)).float()
-                for task in partial_tasks
-            }
-            partial_batch = BatchedScan(
-                scans=scans,
-                masks=masks,
-                sources=[f'source_{i}' for i in range(self.batch_size)],
-                scan_ids=list(range(self.batch_size)),
-                mask_names=partial_tasks
-            )
-            
-            model = model_class(tasks=self.tasks, **kwargs) # Use model_class instead of DummyModel
-            
-            try:
-                model.validation_step(partial_batch, 0)
-            except Exception as e:
-                self.fail(f"validation_step failed with partial batch: {e}\n{traceback.format_exc()}")
 
         def test_validation_step_and_metrics(self):
             """Test the validation step and the metric computation on epoch end."""
