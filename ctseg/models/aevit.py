@@ -19,7 +19,7 @@ class AutoencViT(MultiTaskBase):
         num_layers: int,
         dropout: float,
         ):
-        super().__init__(d_model=emb_dim, patch_size=patch_size) # Pass tasks to super().__init__
+        super().__init__(in_channels=in_channels, patch_size=patch_size, emb_dim=emb_dim, ) # Pass tasks to super().__init__
         self.save_hyperparameters()
 
         self.patch_size = patch_size

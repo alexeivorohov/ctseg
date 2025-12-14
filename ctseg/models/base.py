@@ -20,12 +20,30 @@ from ctseg._globals_ import BASE_TASKS
 
 
 class MultiTaskBase(L.LightningModule, OptConfigMixin):
-    def __init__(self, d_model: int, patch_size: int, lr: float = 3e-5):
+    """
+    Abstract base class for multi-task learning models.
+
+    This class provides a framework for building models that can perform multiple tasks simultaneously.
+    It uses PyTorch Lightning for training and handles dynamic creation of task-specific heads,
+    losses, and metrics.
+
+    :param in_channels: Number of input channels for the image.
+    :param patch_size: The size of the patches to be extracted from the input image.
+    :param emb_dim: The dimension of the embedding for each patch.
+    :param d_model: The dimension of the model's feature space. Defaults to `emb_dim` if None.
+    :param lr: The learning rate for the optimizer.
+    """
+    def __init__(self, in_channels: int, patch_size: int, emb_dim: int, d_model: int = None, lr: float = 3e-5):
         super().__init__()
         self.tasks_dict = BASE_TASKS
         self.task_names = list(self.tasks_dict.keys()) # Useful to store
         self.lr = lr
+        
+        self.in_channels = in_channels
         self.patch_size = patch_size
+        self.emb_dim = emb_dim
+
+        if d_model is None: d_model = emb_dim
         self.d_model = d_model
 
         # 1. Setup losses and metrics from the final task registry
@@ -54,7 +72,13 @@ class MultiTaskBase(L.LightningModule, OptConfigMixin):
                 self.heads[task_type] = head_class(**head_params)
 
     def _get_head_params(self, task: Task, **kwargs) -> Dict[str, Any]:
-        """Gathers parameters for a head's constructor from a task object."""
+        """
+        Gathers parameters for a head's constructor from a task object.
+
+        :param task: The `Task` object to extract parameters from.
+        :param kwargs: Additional keyword arguments to include in the parameters.
+        :return: A dictionary of parameters for the head constructor.
+        """
         params = {'d_model': self.d_model}
         params.update(kwargs)
 
@@ -81,17 +105,29 @@ class MultiTaskBase(L.LightningModule, OptConfigMixin):
     def backbone_pass(self, img: torch.Tensor, tasks: List[str]=None) -> Dict[str, torch.Tensor]:
         """
         Processes image and extracts features.
-        Optionally, different features can be passed to different heads.
+
+        This method must be implemented by subclasses. It defines the core feature extraction
+        network (the "backbone"). Optionally, different features can be passed to different heads.
         Heads will use extracted features for predictions.
 
-        :param img: batched input image
-        :type img: torch.Tensor [batch, channels, height, width]
-        :returns: image features/patches
-        :rtype: torch.Tensor [batch, patches_h, patches_w, d_model]
+        :param img: Batched input image tensor of shape [batch, channels, height, width].
+        :param tasks: A list of task names indicating which tasks will be performed.
+        :return: A dictionary where keys are task types and values are the corresponding
+                 feature tensors, e.g., of shape [batch, patches_h, patches_w, d_model].
         """
         raise NotImplementedError("Subclasses must implement the backbone_pass method.")
     
     def forward(self, img: torch.Tensor, tasks: List[str]=None) -> Dict[str, torch.Tensor]:
+        """
+        Performs a forward pass through the model.
+
+        It passes the input image through the backbone and then through the appropriate
+        heads for the specified tasks.
+
+        :param img: The input image tensor.
+        :param tasks: A list of task names to perform. If None, all tasks are performed.
+        :return: A dictionary of predictions, where keys are task names and values are the output tensors.
+        """
         if tasks is None:
             tasks = self.task_names
         
@@ -105,6 +141,15 @@ class MultiTaskBase(L.LightningModule, OptConfigMixin):
         return outputs
 
     def _common_step(self, batch: MultiTask, stage: str) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
+        """
+        Performs a common step for training and validation.
+
+        Calculates losses and metrics for the given batch.
+
+        :param batch: The input batch, an instance of `MultiTask` dataclass.
+        :param stage: The current stage, e.g., 'train' or 'val'.
+        :return: A tuple containing the total loss and a dictionary of predictions.
+        """
         tasks = list(batch.task_mapping.keys())
         
         preds = self.forward(batch.src, tasks=tasks)
@@ -139,24 +184,57 @@ class MultiTaskBase(L.LightningModule, OptConfigMixin):
         return total_loss, preds
 
     def training_step(self, batch: MultiTask, batch_id: int) -> torch.Tensor:
+        """
+        PyTorch Lightning training step.
+
+        :param batch: The batch of data.
+        :param batch_id: The batch index.
+        :return: The loss for the batch.
+        """
         loss, _ = self._common_step(batch, 'train')
         return loss
 
     def validation_step(self, batch: MultiTask, batch_id: int):
+        """
+        PyTorch Lightning validation step.
+
+        :param batch: The batch of data.
+        :param batch_id: The batch index.
+        :return: The loss for the batch.
+        """
         loss, _ = self._common_step(batch, 'val')
         return loss
 
     def on_validation_epoch_end(self):
+        """
+
+        PyTorch Lightning hook called at the end of the validation epoch.
+        Computes and logs metrics.
+        
+        """
         computed_metrics = self.task_metrics.compute()
         self.log_dict({f"val_{k}": v for k, v in computed_metrics.items()}, on_epoch=True)
         self.task_metrics.reset()
 
     def predict_step(self, batch: MultiTask, batch_id: int, dataloader_idx: int = 0) -> Dict[str, torch.Tensor]:
+        """
+        PyTorch Lightning prediction step.
+
+        :param batch: The batch of data.
+        :param batch_id: The batch index.
+        :param dataloader_idx: The dataloader index.
+        :return: A dictionary of predictions for all configured tasks.
+        """
         # During prediction, run all tasks the model was configured with.
         tasks = list(self.tasks_dict.keys())
         return self.forward(batch.src, tasks=tasks)
 
     def configure_optimizers(self):
+        """
+        Configures the optimizers and learning rate schedulers.
+
+        :return: The configured optimizers and schedulers.
+        """
         if not hasattr(self, 'optimizer') or self.optimizer is None:
             self.optimizer = optim.Adam(self.parameters(), lr=self.lr)
         
