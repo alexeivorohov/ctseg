@@ -186,14 +186,18 @@ def configuration_reader(*args: str) -> Dict[str, Any]:
                 merged_config.update(config)
     return merged_config
 
-def load_config(*config_paths: str, cli_args: Dict = None) -> ExperimentConfig:
+def load_config(*config_paths: str, cli_args: Dict[str, Any] = None) -> ExperimentConfig:
     """
     Loads configuration from one or more YAML files, merges them, 
     merges with CLI arguments, and returns a validated ExperimentConfig object.
+
+    :param *config_paths: paths to configuration files
+    :param cli_args: cli arguments passed to the call, will override existent
+
     """
     base_config = configuration_reader(*config_paths)
     if cli_args:
-        # A simple merge, for nested dicts a deep merge would be better
+        # A simple merge, for nested dicts a deep merge would be better #TODO
         base_config.update(cli_args)
     
     # Manually instantiate dataclasses
