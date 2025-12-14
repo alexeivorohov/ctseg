@@ -9,8 +9,6 @@ class PatchEncoder(nn.Module):
 
         self.block1 = nn.Sequential(
             nn.Conv2d(in_channels, hidden//4, kernel_size=1, stride=1),
-            nn.BatchNorm2d(hidden//4),
-            nn.LeakyReLU(),
             nn.Conv2d(hidden//4, hidden//4, kernel_size=3, stride=1, padding=1),
             nn.BatchNorm2d(hidden//4),
             nn.LeakyReLU(),
@@ -18,8 +16,6 @@ class PatchEncoder(nn.Module):
 
         self.block2 = nn.Sequential(
             nn.Conv2d(hidden//4, hidden//2, kernel_size=1, stride=1, groups=hidden//4),
-            nn.BatchNorm2d(hidden//2),
-            nn.LeakyReLU(),
             nn.Conv2d(hidden//2, hidden//2, kernel_size=3, stride=1, padding=1, padding_mode='reflect'),
             nn.BatchNorm2d(hidden//2),
             nn.LeakyReLU(),
