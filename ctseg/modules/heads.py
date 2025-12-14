@@ -71,8 +71,7 @@ class MultiTaskDecoder(nn.Module):
             query_for_task = self.queries.get(task, None)
             if query_for_task is None:
                 raise KeyError(f'Requested query for unkonwn task {query_for_task}')
-            
-            
+                        
             query_mask = None
             if task_masks is not None:
                 query_mask = task_masks.get(task, None)
@@ -136,7 +135,6 @@ class SegmentationHead(RegressionHead):
         :return: Restored image
         :rtype: [batch, len(classes), img_h, img_w]
         '''
-        
         x = self.decoder(x)
         return self.activation(x)
 
@@ -160,4 +158,4 @@ class ClassificationHead(nn.Module):
         :rtype: [batch, num_classes]
         '''
         pooled = self.pool.forward(x).squeeze()
-        return F.log_softmax(self.mlp(pooled))
+        return F.log_softmax(self.mlp(pooled), dim=-1)

@@ -3,31 +3,39 @@ import torch.nn as nn
 
 
 class PatchEncoder(nn.Module):
-    def __init__(self, in_channels: int, hidden: int, patch_size: int):
+    def __init__(self, in_channels: int, emb_dim: int, patch_size: int):
         
         super(PatchEncoder, self).__init__()
 
         self.block1 = nn.Sequential(
-            nn.Conv2d(in_channels, hidden//4, kernel_size=1, stride=1),
-            nn.Conv2d(hidden//4, hidden//4, kernel_size=3, stride=1, padding=1),
-            nn.BatchNorm2d(hidden//4),
+            nn.Conv2d(in_channels, emb_dim//4, kernel_size=1, stride=1),
+            nn.Conv2d(emb_dim//4, emb_dim//4, kernel_size=3, stride=1, padding=1),
+            nn.BatchNorm2d(emb_dim//4),
             nn.LeakyReLU(),
         )
 
         self.block2 = nn.Sequential(
-            nn.Conv2d(hidden//4, hidden//2, kernel_size=1, stride=1, groups=hidden//4),
-            nn.Conv2d(hidden//2, hidden//2, kernel_size=3, stride=1, padding=1, padding_mode='reflect'),
-            nn.BatchNorm2d(hidden//2),
+            nn.Conv2d(emb_dim//4, emb_dim//2, kernel_size=1, stride=1, groups=emb_dim//4),
+            nn.Conv2d(emb_dim//2, emb_dim//2, kernel_size=3, stride=1, padding=1, padding_mode='reflect'),
+            nn.BatchNorm2d(emb_dim//2),
             nn.LeakyReLU(),
         )
 
         self.final = nn.Sequential(
-            nn.Conv2d(hidden//2, hidden, kernel_size=patch_size, stride=patch_size, groups=hidden//2),
-            nn.BatchNorm2d(hidden),
+            nn.Conv2d(emb_dim//2, emb_dim, kernel_size=patch_size, stride=patch_size, groups=emb_dim//2),
+            nn.BatchNorm2d(emb_dim),
             nn.LeakyReLU(),
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        '''
+        Docstring for forward
+        
+        :param x: batched input images
+        :type x: torch.Tensor [batch, channels, height, width]
+        :return: encoded image patches
+        :rtype: torch.Tensor [batch, emb_dim, patches_h, patches_w]
+        '''
         x = self.block1(x)
         x = self.block2(x)
         return self.final(x)
@@ -60,10 +68,11 @@ class PatchDecoder(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         '''
-        Docstring for forward
         
-        :param self: Description
-        :param x: Description
+        :param x: encoded image patches
+        :type x: torch.Tensor [batch, emb_dim, patches_h, patches_w]
+        :return: decoded image
+        :rtype: torch.Tensor [batch, channels, height, width]
         '''
         x = self.prepare(x)
         return self.smoothing(x)

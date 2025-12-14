@@ -1,4 +1,5 @@
 import pathlib
+from typing import Dict
 from .task import Task, MultiClassSegmentationTask, DenoisingTask, ClassificationTask
 
 DATA_PATH = pathlib.Path('/home/student/Projects/ctseg/data/processed')
@@ -24,8 +25,8 @@ SEGM_MASKS_PREDICT = [
     'ground'
 ]
 
-ALL_TASKS = {
-    'segmentation': MultiClassSegmentationTask(classes=len(SEGM_MASKS_ALL)),
+BASE_TASKS: Dict[str, Task] = {
+    'segmentation': MultiClassSegmentationTask(classes=SEGM_MASKS_ORDER),
     'denoising': DenoisingTask(),
     'classification': ClassificationTask(),
 }
