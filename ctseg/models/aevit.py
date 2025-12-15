@@ -4,7 +4,7 @@ import torch.nn as nn
 
 
 from ctseg.models.base import MultiTaskBase
-from ctseg.modules.autoencoders import PatchEncoder
+from ctseg.modules.cnn import PatchEncoder
 from ctseg.modules.embeddings import RopeEmbeddingXY
 from ctseg.modules.heads import MultiTaskDecoder
 
@@ -28,6 +28,8 @@ class AutoencViT(MultiTaskBase):
         self.rope = RopeEmbeddingXY(emb_dim)
         self.patch_enc = PatchEncoder(in_channels, emb_dim, patch_size)
 
+        # transformer_layer = nn.TransformerEncoderLayer
+        # self.transformer = nn.TransformerEncoder
         self.transformer = MultiTaskDecoder(
             tasks=self.task_names,
             d_model=emb_dim,

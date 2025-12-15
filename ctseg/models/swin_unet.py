@@ -225,7 +225,7 @@ class SwinUNet(MultiTaskBase):
         
         from ctseg.modules.heads import SegmentationHead
         self.heads['segmentation'] = SegmentationHead(
-            in_channels=embed_dim, 
+            d_model=embed_dim, 
             out_channels=1, 
             patch_size=patch_size
         )

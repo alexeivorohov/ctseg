@@ -1,315 +1,180 @@
-from dataclasses import dataclass, field, asdict
-
-from typing import List, Dict, Any, Optional, TYPE_CHECKING
-
-from torch.utils.data import DataLoader
-
-import torch
-
-import torchvision.transforms as transforms
+from dataclasses import dataclass, field
+from typing import List, Dict, Any, Optional, Tuple
+from torch.utils.data import DataLoader, ConcatDataset
+import dacite
 import yaml
-
-
-from .factory import (
+from ctseg.factory import (
     create_from_registry,
     MODEL_REGISTRY,
-    LOSS_REGISTRY,
     DATASET_REGISTRY,
     AUGMENTATION_REGISTRY,
     OPTIMIZER_REGISTRY,
     SCHEDULER_REGISTRY,
     CALLBACK_REGISTRY,
 )
-
-if TYPE_CHECKING:
-    from .models.base import MultiSegmBase
-
-
-# --- Configuration Dataclasses ---
-
+from ctseg._globals_ import BASE_TASKS
+from ctseg.task import Task
+import torchvision.transforms as transforms
 
 @dataclass
 class ModelConfig:
-
     name: str
-
     params: Dict[str, Any] = field(default_factory=dict)
 
-    def create(self, model_path: Optional[str] = None) -> "MultiSegmBase":
-        """Instantiates a model from the registry and optionally loads a state dict."""
-
-        model = create_from_registry(MODEL_REGISTRY, self.name, self.params)
-
-        if model_path:
-
-            state_dict = torch.load(model_path, map_location="cpu")
-
-            if "state_dict" in state_dict:
-
-                state_dict = state_dict["state_dict"]
-
-            model.load_state_dict(state_dict)
-
-        return model
-
+    def create(self, **kwargs) -> Any:
+        return create_from_registry(MODEL_REGISTRY, self.name, {**self.params, **kwargs})
 
 @dataclass
-class LoaderParams:
+class DatasetConfig:
+    name: str
+    source: str
+    split: str
+    params: Dict[str, Any] = field(default_factory=dict)
 
+    def create(self, **kwargs) -> Any:
+        return create_from_registry(DATASET_REGISTRY, self.name, {**self.params, **kwargs, 'source': self.source, 'split': self.split})
+
+@dataclass
+class TaskConfig:
+    name: str
+    train_dataset: DatasetConfig
+    val_dataset: DatasetConfig
+    params: Dict[str, Any] = field(default_factory=dict)
+
+@dataclass
+class LoaderConfig:
     batch_size: int
     num_workers: int
     shuffle: bool = True
 
-
-@dataclass
-class DatasetConfig:
-
-    name: str
-    split: str
-    source: str
-    params: Dict[str, Any] = field(default_factory=dict)
-    loader: Optional[LoaderParams] = None
-
-    def create(self, augmentation: Optional[Any] = None) -> Any:
-        """Instantiates a dataset from the registry."""
-
-        return create_from_registry(
-            DATASET_REGISTRY,
-            self.name,
-            params=self.params,
-            source=self.source,
-            augmentation=augmentation,
-        )
-
-
 @dataclass
 class AugmentationConfig:
-
     name: str
     params: Dict[str, Any] = field(default_factory=dict)
 
     def create(self) -> Any:
-        """Instantiates a single augmentation from the registry."""
-
         return create_from_registry(AUGMENTATION_REGISTRY, self.name, self.params)
-
 
 @dataclass
 class OptimizerConfig:
-
     name: str
     params: Dict[str, Any] = field(default_factory=dict)
 
-    def create(self, model_params: Any) -> torch.optim.Optimizer:
-        """Instantiates an optimizer from the registry."""
+    def create(self, model_params: Any) -> Any:
         optimizer_cls = OPTIMIZER_REGISTRY.get(self.name)
         if optimizer_cls is None:
             raise ValueError(f"Unknown optimizer '{self.name}' in registry")
         return optimizer_cls(model_params, **self.params)
 
-
 @dataclass
 class SchedulerConfig:
-
     name: str
     params: Dict[str, Any] = field(default_factory=dict)
 
-    def create(self, optimizer: torch.optim.Optimizer) -> Any:
-        """Instantiates a scheduler from the registry."""
-
-        return create_from_registry(
-            SCHEDULER_REGISTRY, self.name, self.params, optimizer=optimizer
-        )
-
+    def create(self, optimizer: Any) -> Any:
+        return create_from_registry(SCHEDULER_REGISTRY, self.name, self.params, optimizer=optimizer)
 
 @dataclass
 class CallbackConfig:
-
     name: str
     params: Dict[str, Any] = field(default_factory=dict)
 
-    def create(self, trial: Optional[Any] = None) -> Any:
-        """Instantiates a single callback from the registry."""
-
-        params = self.params.copy()
-
-        if "pruning" in self.name.lower() and trial:
-
-            params["trial"] = trial
-
-        return create_from_registry(CALLBACK_REGISTRY, self.name, params)
-
+    def create(self, **kwargs) -> Any:
+        return create_from_registry(CALLBACK_REGISTRY, self.name, {**self.params, **kwargs})
 
 @dataclass
 class TrainerConfig:
-    max_epochs: int
+    epochs: int
     accelerator: str = "auto"
     strategy: str = "auto"
     devices: Any = "auto"
-    log_every_n_steps: int = 50
-    precision: str = 'float32'
-    accumulate_grad_batches: int = 1
+    precision: str = 'bf16-mixed'
+    log_every_n_steps: int = 20
     gradient_clip_val: float = 5.0
-    min_epochs: int = 5
+    accumulate_grad_batches: int = 1
 
 @dataclass
 class MLFlowConfig:
-    tracking_uri: str
     experiment_name: str
+    tracking_uri: str = None
 
 @dataclass
-class ExperimentConfig:
+class Config:
     mlflow: MLFlowConfig
     model: ModelConfig
-    datasets: List[DatasetConfig]
+    tasks: List[Task]
+    train_loader: LoaderConfig
+    val_loader: LoaderConfig
     trainer: TrainerConfig
     optimizer: OptimizerConfig
     scheduler: Optional[SchedulerConfig] = None
     augmentations: Optional[List[AugmentationConfig]] = None
     callbacks: Optional[List[CallbackConfig]] = None
-    loss: str = 'Dice'
-    loss_params: Dict[str, Any] = field(default_factory=dict)
 
+def create_tasks(task_configs: List[TaskConfig]) -> List[Task]:
+    tasks = []
+    for task_config in task_configs:
+        task = BASE_TASKS[task_config.name]
+        # Override default task parameters
+        for key, value in task_config.params.items():
+            setattr(task, key, value)
+        # Attach dataset configs to the task object
+        task.train_dataset_config = task_config.train_dataset
+        task.val_dataset_config = task_config.val_dataset
+        tasks.append(task)
+    return tasks
 
-# --- Helper ---
-
-def configuration_reader(*args: str) -> Dict[str, Any]:
-    """
-    Reads one or more YAML configuration files and merges them.
-    Subsequent files override keys from previous ones.
-    """
+def load_config(*config_paths: str) -> Config:
     merged_config = {}
-    for config_path in args:
-        with open(config_path, 'r') as f:
-            config = yaml.safe_load(f)
-            if config:
-                merged_config.update(config)
-    return merged_config
+    for path in config_paths:
+        with open(path, 'r') as f:
+            raw_config = yaml.safe_load(f)
+            merged_config.update(raw_config)
 
-def load_config(*config_paths: str, cli_args: Dict[str, Any] = None) -> ExperimentConfig:
-    """
-    Loads configuration from one or more YAML files, merges them, 
-    merges with CLI arguments, and returns a validated ExperimentConfig object.
-
-    :param *config_paths: paths to configuration files
-    :param cli_args: cli arguments passed to the call, will override existent
-
-    """
-    base_config = configuration_reader(*config_paths)
-    if cli_args:
-        # A simple merge, for nested dicts a deep merge would be better #TODO
-        base_config.update(cli_args)
+    # Create tasks with overrides
+    task_configs = [dacite.from_dict(data_class=TaskConfig, data=task_data) for task_data in merged_config.get('tasks', [])]
+    tasks = create_tasks(task_configs)
+    merged_config['tasks'] = tasks
     
-    # Manually instantiate dataclasses
-    mlflow_config = MLFlowConfig(**base_config['mlflow'])
-    model_config = ModelConfig(**base_config['model'])
-    
-    datasets_config = []
-    for ds_conf in base_config.get('datasets', []):
-        loader_params = LoaderParams(**ds_conf['loader']) if 'loader' in ds_conf else None
-        datasets_config.append(DatasetConfig(
-            name=ds_conf['name'],
-            split=ds_conf['split'],
-            source=ds_conf['source'],
-            params=ds_conf.get('params', {}),
-            loader=loader_params
-        ))
-
-    trainer_config = TrainerConfig(**base_config['trainer'])
-    optimizer_config = OptimizerConfig(**base_config['optimizer'])
-    
-    scheduler_config = None
-    if 'scheduler' in base_config and base_config['scheduler']:
-        scheduler_config = SchedulerConfig(**base_config['scheduler'])
-        
-    augmentations_config = None
-    if 'augmentations' in base_config and base_config['augmentations']:
-        augmentations_config = [AugmentationConfig(**aug) for aug in base_config['augmentations']]
-        
-    callbacks_config = None
-    if 'callbacks' in base_config and base_config['callbacks']:
-        callbacks_config = [CallbackConfig(**cb) for cb in base_config['callbacks']]
-
-    return ExperimentConfig(
-        mlflow=mlflow_config,
-        model=model_config,
-        datasets=datasets_config,
-        trainer=trainer_config,
-        optimizer=optimizer_config,
-        scheduler=scheduler_config,
-        augmentations=augmentations_config,
-        callbacks=callbacks_config,
-        loss=base_config.get('loss', 'Dice'),
-        loss_params=base_config.get('loss_params', {})
-    )
+    return dacite.from_dict(data_class=Config, data=merged_config)
 
 def create_dataloaders(
-    dataset_configs: List[DatasetConfig],
+    tasks: List[Task],
+    train_loader_config: LoaderConfig,
+    val_loader_config: LoaderConfig,
     augmentation_configs: Optional[List[AugmentationConfig]],
-) -> (DataLoader, DataLoader):
-    """Creates train and validation dataloaders using the dataset's built-in loader creation."""
-
-    augmentation_pipeline = create_augmentations_pipeline(augmentation_configs)
+) -> Tuple[DataLoader, DataLoader]:
     
-    train_ds_config = next((ds for ds in dataset_configs if ds.split == 'train'), None)
-    if train_ds_config is None:
-        raise ValueError("Training dataset configuration must be specified.")
-
-    # Create a single dataset instance using the training config
-    dataset = train_ds_config.create(augmentation=augmentation_pipeline)
+    augmentations = create_augmentations_pipeline(augmentation_configs)
     
-    train_loader_conf = train_ds_config.loader
-    val_loader_conf = next((ds.loader for ds in dataset_configs if ds.split == 'val'), None)
-
-    if not train_loader_conf or not val_loader_conf:
-        raise ValueError("Loader parameters for both train and val splits must be configured.")
+    train_datasets = []
+    val_datasets = []
     
-    # Assuming num_workers is consistent, pass it via kwargs to get_loaders
-    # which will then pass it to the DataLoader constructor.
-    num_workers = train_loader_conf.num_workers
-
-    # Use the dataset's built-in method to get the loaders
-    # This method will split the single dataset into train/val subsets.
-    loaders = dataset.get_loaders(
-        names=['train', 'val'],
-        # Ratios are not in config, so we rely on the default [0.9, 0.1]
-        shuffle=[train_loader_conf.shuffle, val_loader_conf.shuffle],
-        batch_size=train_loader_conf.batch_size, # Assumes train and val batch sizes are the same
-        num_workers=num_workers
-    )
-
-    if 'train' not in loaders or 'val' not in loaders:
-        raise RuntimeError("Failed to create 'train' and 'val' dataloaders.")
-
-    return loaders['train'], loaders['val']
+    for task in tasks:
+        train_datasets.append(task.train_dataset_config.create(augmentation=augmentations))
+        val_datasets.append(task.val_dataset_config.create(augmentation=None)) # No augmentation for validation
+        
+    train_dataset = ConcatDataset(train_datasets)
+    val_dataset = ConcatDataset(val_datasets)
+    
+    collate_fn = train_datasets[0].collate_fn if train_datasets else None
+    
+    train_loader = DataLoader(train_dataset, **vars(train_loader_config), collate_fn=collate_fn)
+    val_loader = DataLoader(val_dataset, **vars(val_loader_config), collate_fn=collate_fn)
+    
+    return train_loader, val_loader
 
 def create_augmentations_pipeline(
     configs: Optional[List[AugmentationConfig]],
 ) -> Optional[transforms.Compose]:
-    """Creates a composed augmentation pipeline from a list of configs."""
-
     if not configs:
-
         return None
-
     augmentations = [aug_conf.create() for aug_conf in configs]
-
     return transforms.Compose(augmentations)
 
-
-def create_loss(name: str, params: Optional[Dict] = None) -> Any:
-    """Instantiates a loss function from the registry."""
-
-    return create_from_registry(LOSS_REGISTRY, name, params)
-
-
 def create_callbacks_list(
-    configs: List[CallbackConfig], trial: Optional[Any] = None
+    configs: List[CallbackConfig], **kwargs
 ) -> List[Any]:
-    """Instantiates callbacks from a list of configurations."""
-
     if not configs:
-
         return []
-
-    return [cb_conf.create(trial=trial) for cb_conf in configs]
+    return [cb_conf.create(**kwargs) for cb_conf in configs]

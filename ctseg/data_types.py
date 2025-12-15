@@ -10,6 +10,80 @@ import matplotlib.patches as mpatches
 
 from ctseg._globals_ import SEGM_MASKS_ALL, SEGM_MASKS_ORDER
 
+
+def plot_ct_scan(
+    scan: torch.Tensor,
+    masks: Optional[torch.Tensor] = None,
+    source: str = "N/A",
+    scan_id: int = -1,
+    mask_names: Dict[int, str] = None,
+    ax: Optional[plt.Axes] = None,
+    figsize: Tuple[int, int] = (10, 10),
+    alpha: float = 0.5,
+    title_prefix: str = ""
+):
+    """
+    Plots a CT scan and its corresponding masks.
+
+    Args:
+        scan (torch.Tensor): The scan tensor of shape (C, H, W).
+        masks (Optional[torch.Tensor]): The masks tensor of shape (N, H, W).
+        source (str): The source of the scan.
+        scan_id (int): The ID of the scan.
+        mask_names (Dict[int, str]): Names for the masks.
+        ax (Optional[plt.Axes]): Matplotlib axes to plot on. If None, a new figure is created.
+        figsize (Tuple[int, int]): Size of the figure if a new one is created.
+        alpha (float): Transparency of the mask overlay.
+        title_prefix (str): A prefix for the plot title.
+    """
+    if mask_names is None:
+        mask_names = SEGM_MASKS_ORDER
+
+    if ax is None:
+        fig, ax = plt.subplots(figsize=figsize)
+        show_plt = True
+    else:
+        fig = ax.get_figure()
+        show_plt = False
+
+    sns.set_style("white")
+    # Permute from (C, H, W) to (H, W, C) for displaying
+    scan_display = scan.permute(1, 2, 0).detach().cpu()
+    ax.imshow(scan_display.squeeze(), cmap='gray')
+
+    if masks is not None:
+        # Permute from (N, H, W) to (H, W, N) for processing
+        masks_display = masks.permute(1, 2, 0)
+        num_masks = masks_display.shape[-1]
+        colors = sns.color_palette("hls", num_masks)
+
+        legend_patches = []
+
+        for i in range(num_masks):
+            name = mask_names.get(i, "mask")
+            mask_data = masks_display[..., i]
+            
+            # Check if mask has any positive values before plotting
+            if torch.any(mask_data > 0):
+                mask_np = mask_data.cpu().numpy()
+
+                # Create a colored overlay for each mask
+                colored_mask = np.zeros((*mask_np.shape[:2], 4))
+                colored_mask[mask_np.squeeze() > 0] = [*colors[i], alpha]
+                ax.imshow(colored_mask)
+                legend_patches.append(mpatches.Patch(color=colors[i], label=f'{i}:{name}'))
+
+        if legend_patches:
+            ax.legend(handles=legend_patches)
+
+    ax.set_title(f"{title_prefix}Source: {source}, Scan ID: {scan_id}")
+    ax.axis('off')
+
+    if show_plt:
+        plt.show()
+
+    return fig, ax
+
 # TODO: fix channels
 # TODO: get rid of numpy?
 @dataclass
@@ -29,47 +103,16 @@ class CTScan:
     '''Dict with N mask names, keys are their positions in stacked mask tensor'''
 
     def show(self, ax: Optional[plt.Axes] = None, figsize: Tuple[int, int] = (10, 10), alpha: float = 0.5):
-        if ax is None:
-            fig, ax = plt.subplots(figsize=figsize)
-            show_plt = True
-        else:
-            fig = ax.get_figure()
-            show_plt = False
-
-        sns.set_style("white")
-        # Permute from (C, H, W) to (H, W, C) for displaying
-        scan = self.scan.permute(1, 2, 0).detach().cpu()
-        ax.imshow(scan.squeeze(), cmap='gray')
-
-        if self.masks is not None:
-            # Permute from (N, H, W) to (H, W, N) for processing
-            masks = self.masks.permute(1, 2, 0)
-            num_masks = masks.shape[-1]
-            colors = sns.color_palette("hls", num_masks)
-            
-            legend_patches = []
-            
-            for i in range(num_masks):
-                name = self.mask_names.get(i, "mask")
-                mask_data = masks[..., i]
-                mask_np = mask_data.cpu().numpy()
-
-                # Create a colored overlay for each mask
-                colored_mask = np.zeros((*mask_np.shape[:2], 4))
-                colored_mask[mask_np.squeeze() > 0] = [*colors[i], alpha]
-                ax.imshow(colored_mask)
-                legend_patches.append(mpatches.Patch(color=colors[i], label=f'{i}:'+name))
-            
-            if legend_patches:
-                ax.legend(handles=legend_patches)
-
-        ax.set_title(f"Source: {self.source}, Scan ID: {self.scan_id}")
-        ax.axis('off')
-        
-        if show_plt:
-            plt.show()
-            
-        return fig, ax
+        return plot_ct_scan(
+            scan=self.scan,
+            masks=self.masks,
+            source=self.source,
+            scan_id=self.scan_id,
+            mask_names=self.mask_names,
+            ax=ax,
+            figsize=figsize,
+            alpha=alpha
+        )
     
 # TODO: add load method for faster loading from file
 
@@ -186,6 +229,15 @@ class MultiTask:
 
     masks: Optional[torch.Tensor] = None
     """Optional padding mask, if required."""
+
+    def to(self, device: torch.device) -> MultiTask:
+        """Moves all tensor attributes to the specified device."""
+        self.src = self.src.to(device)
+        self.tgt = {name: tensor.to(device) for name, tensor in self.tgt.items()}
+        self.task_mapping = {name: tensor.to(device) for name, tensor in self.task_mapping.items()}
+        if self.masks is not None:
+            self.masks = self.masks.to(device)
+        return self
 
     @classmethod
     def collate_fn(cls, tasks: List['MultiTask']) -> 'MultiTask':

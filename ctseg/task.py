@@ -13,8 +13,8 @@ class Task(Protocol):
 
 class MultiClassSegmentationTask:
     type = 'segmentation'
-    def __init__(self, classes: Dict[int, str], loss_type: str = 'CrossEntropy', loss_params: dict = None):
-        self.name = 'multi_class_segmentation'
+    def __init__(self, name: str, classes: Dict[int, str], loss_type: str = 'IoU', loss_params: dict = None):
+        self.name = name
         self.classes = classes
         self.num_classes = len(classes)
         if loss_params is None:
@@ -36,8 +36,8 @@ class MultiClassSegmentationTask:
 
 class DenoisingTask:
     type = 'denoising'
-    def __init__(self):
-        self.name = 'denoising'
+    def __init__(self, name: str):
+        self.name = name
         self.loss = nn.MSELoss()
         self.metric = torchmetrics.MeanSquaredError()
 
@@ -46,7 +46,7 @@ class DenoisingTask:
 
 class ClassificationTask:
     type = 'classification'
-    def __init__(self, name: str = 'binary_classification', num_classes: int = 1):
+    def __init__(self, name: str, num_classes: int = 1):
         self.name = name
         self.num_classes = num_classes
         if num_classes > 1:

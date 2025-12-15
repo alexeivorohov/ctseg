@@ -27,6 +27,8 @@ class OptConfigMixin:
             case None: 
                 scheduler = [optim.lr_scheduler.ConstantLR(opt_, 0.9) for opt_ in optimizer]
             case list(): pass
+            case _ if isinstance(scheduler, optim.lr_scheduler.SequentialLR):
+                scheduler = [scheduler]
             case _ if isinstance(scheduler, optim.lr_scheduler._LRScheduler):
                 scheduler = [scheduler]
             case _: raise ValueError(f'Unexpected scheduler type {type(scheduler)}')

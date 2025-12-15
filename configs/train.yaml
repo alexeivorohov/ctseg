@@ -1,44 +1,60 @@
 mlflow:
-  tracking_uri: sqlite:///mlflow.db
   experiment_name: CT_Segmentation_Experiment
 
-datasets:
-  - name: CTDataset
-
-    loader:
-      batch_size: 16
-      num_workers: 4
-      shuffle: True
-  - name: CTDataset
-    split: val
-    source: ct_scans_train.h5
+tasks:
+  - name: segmentation
+    train_dataset:
+      name: CTCropDataset
+      split: train
+      source: "ctseg_train.h5"
+      grid_dim: 4
+      params:
+        use_augmentation: True
+    val_dataset:
+      name: CTCropDataset
+      split: val
+      source: "ctseg_train.h5"
+      grid_dim: 4
+      params:
+        use_augmentation: False
     params:
-      use_agumentation: False
-    loader:
-      batch_size: 8
-      num_workers: 4
-      shuffle: False # Typically do not shuffle validation data
+      loss_type: IoU
+      loss_params:
+        smooth: 0.001
+
+train_loader:
+  batch_size: 128
+  num_workers: 4
+  shuffle: True
+
+val_loader:
+  batch_size: 128
+  num_workers: 4
+  shuffle: False
 
 trainer:
   epochs: 50
   accelerator: auto
+  accumulate_grad_batches: 2
   strategy: auto
   devices: auto
-  precision: 'bf16-mixed'
+  # precision: bf16-mixed
   log_every_n_steps: 20
 
 optimizer:
   name: AdamW
   params:
-    lr: 0.0001
-    weight_decay: 0.0001
+    lr: 0.00001
+    weight_decay: 0.000003
 
-# scheduler:
-#   name: ReduceLROnPlateau
-#   params:
-#     mode: min
-#     factor: 0.1
-#     patience: 10
+scheduler:
+  name: CosineWithWarmup
+  params:
+    warmup_epochs: 10
+    max_epochs: 100
+    warmup_lr: 0.0000001
+    max_lr: 0.0001
+    eta_min: 0.0000001
 
 augmentations:
   - name: RandomHorizontalFlip
@@ -47,24 +63,17 @@ augmentations:
   - name: RandomVerticalFlip
     params:
       p: 0.5
-  - name: RandomRotation
-    params:
-      degrees: 15
-  - name: ColorJitter
-    params:
-      brightness: 0.2
-      contrast: 0.2
 
 callbacks:
   - name: EarlyStopping
     params:
-      monitor: val_total_loss
-      patience: 5
+      monitor: val_total_loss_epoch
+      patience: 10
       mode: min
   - name: SWA
     params:
       swa_lrs: 0.001
-
-loss: IoU
-loss_params:
-  smooth: 0.001
+      swa_epoch_start: 0.5
+  - name: PredictionLogger
+    params:
+      every_n_epochs: 1

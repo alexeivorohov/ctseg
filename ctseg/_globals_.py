@@ -26,7 +26,7 @@ SEGM_MASKS_PREDICT = [
 ]
 
 BASE_TASKS: Dict[str, Task] = {
-    'segmentation': MultiClassSegmentationTask(classes=SEGM_MASKS_ORDER),
-    'denoising': DenoisingTask(),
-    'classification': ClassificationTask(),
+    'segmentation': MultiClassSegmentationTask(name='segmentation', classes=SEGM_MASKS_ORDER),
+    'denoising': DenoisingTask(name='denoising'),
+    'classification': ClassificationTask(name='classification'),
 }

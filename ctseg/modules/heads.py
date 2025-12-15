@@ -3,7 +3,7 @@ from typing import Optional, Any, Type, List, Dict, Tuple
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from ctseg.modules.autoencoders import PatchDecoder
+from ctseg.modules.cnn import PatchDecoder
 
 class MultiTaskDecoder(nn.Module):
 

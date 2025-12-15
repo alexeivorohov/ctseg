@@ -6,6 +6,7 @@
 - [X] Minimal model test
 - [X] Training script
 - [X] MLflow itegration
+- [ ] Adapt train run to the current configuration
 - [ ] **Cwin base**: Implement the core `Cwin-Segm` model with the modified Swin blocks as described in `model.md`.
 - [ ] **Ablation script**: Create a script to study the impact of different model components, such as:
     - Depthwise separable convolutions vs. standard convolutions.

@@ -206,48 +206,48 @@ class CTDataset(Dataset, LazyLoadersMixin):
                 
 class CTCropDataset(CTDataset):
     """
-    A dataset that extracts multiple smaller, deterministically-placed patches 
-    from each original CT scan.
+    A dataset that splits each original CT scan into a grid of smaller, 
+    non-overlapping patches.
     
-    This dataset increases the total number of samples by a factor of the number
-    of crop positions (5). It avoids taking patches from the corners, instead
-    using the center and the center of each edge.
+    This dataset increases the total number of samples by a factor of grid_dim*grid_dim.
     """
     def __init__(
         self,
-        *args: Any,
-        crop_fraction: int = 4,
-        **kwargs: Any,
+        source: str,
+        grid_dim: int = 4,
+        augmentations: Optional[Dict[str, List[callable]]] = None,
+        split: str = None,
+        task_name: str = 'segmentation',
     ):
         """
-        :param crop_fraction: The fraction of the original side length to use for the square crop.
-            For example, 4 means a crop of size (H/4, W/4). Defaults to 4.
-        :type crop_fraction: int
+        :param grid_dim: The number of divisions along each axis, creating a grid_dim x grid_dim grid of patches.
+                         For example, 4 creates a 4x4 grid. Defaults to 4.
+        :type grid_dim: int
         :param args: Positional arguments for the parent CTDataset constructor.
         :param kwargs: Keyword arguments for the parent CTDataset constructor.
         """
-        super().__init__(*args, **kwargs)
-        self.crop_fraction = crop_fraction
+        super().__init__(
+            source=source, 
+            augmentations=augmentations, 
+            split=split,
+            task_name=task_name,
+            )
+        self.grid_dim = grid_dim
         
         # Get original image dimensions from the HDF5 dataset shape
         H, W = self.images.shape[1:3]
         
-        crop_h = H // self.crop_fraction
-        crop_w = W // self.crop_fraction
+        # Calculate the size of each patch in the grid
+        crop_h = H // self.grid_dim
+        crop_w = W // self.grid_dim
         
-        # TODO: Create a better algorithm for position generation
-        # Define the 5 non-corner positions for cropping
+        # Generate non-overlapping crop positions for the grid
         self.crop_params = []
-        # Center
-        self.crop_params.append({'y': (H - crop_h) // 2, 'x': (W - crop_w) // 2, 'h': crop_h, 'w': crop_w})
-        # Top-Center
-        self.crop_params.append({'y': 0, 'x': (W - crop_w) // 2, 'h': crop_h, 'w': crop_w})
-        # Bottom-Center
-        self.crop_params.append({'y': H - crop_h, 'x': (W - crop_w) // 2, 'h': crop_h, 'w': crop_w})
-        # Center-Left
-        self.crop_params.append({'y': (H - crop_h) // 2, 'x': 0, 'h': crop_h, 'w': crop_w})
-        # Center-Right
-        self.crop_params.append({'y': (H - crop_h) // 2, 'x': W - crop_w, 'h': crop_h, 'w': crop_w})
+        for i in range(self.grid_dim):
+            for j in range(self.grid_dim):
+                y_start = i * crop_h
+                x_start = j * crop_w
+                self.crop_params.append({'y': y_start, 'x': x_start, 'h': crop_h, 'w': crop_w})
         
         self.n_positions = len(self.crop_params)
         self.original_indices = self.indices.copy()
@@ -302,3 +302,7 @@ class CTCropDataset(CTDataset):
             origin=[self.sources[real_h5_idx].decode('utf-8')],
             scan_ids=[self.scan_ids[real_h5_idx]]
         )
+    
+if __name__ == '__main__':
+
+    ds = CTCropDataset(source='ctseg_train.h5', grid_dim=4, split='val')

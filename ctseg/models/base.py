@@ -150,7 +150,7 @@ class MultiTaskBase(L.LightningModule, OptConfigMixin):
         :param stage: The current stage, e.g., 'train' or 'val'.
         :return: A tuple containing the total loss and a dictionary of predictions.
         """
-        tasks = list(batch.task_mapping.keys())
+        tasks = list(batch.tgt.keys())
         
         preds = self.forward(batch.src, tasks=tasks)
         
@@ -161,12 +161,30 @@ class MultiTaskBase(L.LightningModule, OptConfigMixin):
             metric = self.task_metrics[task_name]
             
             task_pred = preds[task_name]
-            task_target = batch.task_mapping[task_name]
+            task_target = batch.tgt[task_name]
+            batch_size = task_pred.shape[0]
 
             loss = loss_func(task_pred, task_target)
             metric.update(task_pred, task_target)
             
-            self.log(f"{stage}_loss_{task_name}", loss, on_step=True, on_epoch=True, sync_dist=True)
+            self.log(
+                f"{stage}_{task_name}_metric", 
+                metric, 
+                on_step=False, 
+                on_epoch=True, 
+                logger=True,
+                batch_size=batch_size,
+                )
+            
+            self.log(
+                f"{stage}_loss_{task_name}", 
+                loss, 
+                on_step=False, 
+                on_epoch=True, 
+                logger=True,
+                batch_size=batch_size,
+                )
+            
             task_losses_dict[task_name] = loss
 
         if not task_losses_dict:
@@ -179,7 +197,14 @@ class MultiTaskBase(L.LightningModule, OptConfigMixin):
         else:
             total_loss = sum(task_losses_dict.values())
 
-        self.log(f"{stage}_total_loss", total_loss, on_step=True, on_epoch=True, sync_dist=True)
+        self.log(
+            f"{stage}_total_loss", 
+            total_loss,  
+            on_step=True, 
+            on_epoch=True,
+            prog_bar=True,
+            logger=True,
+            )
         
         return total_loss, preds
 
@@ -209,11 +234,9 @@ class MultiTaskBase(L.LightningModule, OptConfigMixin):
         """
 
         PyTorch Lightning hook called at the end of the validation epoch.
-        Computes and logs metrics.
+        Resets the metrics.
         
         """
-        computed_metrics = self.task_metrics.compute()
-        self.log_dict({f"val_{k}": v for k, v in computed_metrics.items()}, on_epoch=True)
         self.task_metrics.reset()
 
     def predict_step(self, batch: MultiTask, batch_id: int, dataloader_idx: int = 0) -> Dict[str, torch.Tensor]:

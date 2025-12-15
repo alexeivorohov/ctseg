@@ -1,0 +1,8 @@
+model:
+  name: PatchAutoenc
+  params:
+    in_channels: 1 # number of slices in the CT scan
+    patch_size: 32
+    emb_dim: 128
+    mlp_expansion: 2
+    mlp_layers: 1

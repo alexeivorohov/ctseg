@@ -11,13 +11,15 @@ if TYPE_CHECKING:
     from .models.base import MultiSegmBase
 from . import models
 from .loss import DiceLoss, DiceBCELoss, IoULoss
-from .datasets import CTDataset
+from .datasets import CTDataset, CTCropDataset
 from .metric import IoU, Dice
+from .callbacks import PredictionLogger
 
 # --- Registries ---
 
 MODEL_REGISTRY: Dict[str, Type['MultiSegmBase']] = {
     "AutoencViT": models.AutoencViT,
+    "PatchAutoenc": models.PatchAutoenc,
 }
 
 LOSS_REGISTRY = {
@@ -37,17 +39,29 @@ OPTIMIZER_REGISTRY = {
     'RMSProp': optim.RMSprop,
 }
 
+def create_cosine_warmup_scheduler(optimizer, warmup_epochs: int, max_epochs: int, warmup_lr: float, max_lr: float, eta_min: float = 0.0):
+    """
+    Creates a sequential scheduler with a linear warmup phase followed by a cosine annealing phase.
+    """
+    warmup_scheduler = lr_scheduler.LinearLR(optimizer, start_factor=warmup_lr/max_lr, end_factor=1.0, total_iters=warmup_epochs)
+    main_scheduler = lr_scheduler.CosineAnnealingLR(optimizer, T_max=max_epochs - warmup_epochs, eta_min=eta_min)
+    return lr_scheduler.SequentialLR(optimizer, schedulers=[warmup_scheduler, main_scheduler], milestones=[warmup_epochs])
+
 SCHEDULER_REGISTRY = {
     'ReduceLROnPlateau': lr_scheduler.ReduceLROnPlateau,
+    'CosineAnnealingLR': lr_scheduler.CosineAnnealingLR,
+    'CosineWithWarmup': create_cosine_warmup_scheduler,
 }
 
 CALLBACK_REGISTRY = {
     'EarlyStopping': LCallbacks.EarlyStopping,
-    'SWA': LCallbacks.StochasticWeightAveraging
+    'SWA': LCallbacks.StochasticWeightAveraging,
+    'PredictionLogger': PredictionLogger,
 }
 
 DATASET_REGISTRY = {
     'CTDataset': CTDataset,
+    'CTCropDataset': CTCropDataset,
 }
 
 AUGMENTATION_REGISTRY = {
@@ -127,13 +141,40 @@ def create_from_registry(registry: Dict[str, Type], name: str, params: Dict = No
             # If __init__ accepts **kwargs, pass all params
             return cls(**combined_params)
         else:
-            # Filter params to only those accepted by __init__
-            valid_keys = {p.name for p in sig.parameters.values()}
-            filtered_params = {k: v for k, v in combined_params.items() if k in valid_keys}
+            # Filter kwargs to match the constructor's signature
+            valid_param_names = [p.name for p in sig.parameters.values()]
+            filtered_params = {k: v for k, v in combined_params.items() if k in valid_param_names}
             return cls(**filtered_params)
+    except Exception as e:
+        raise RuntimeError(f"Failed to instantiate {name} from {registry.__name__ if hasattr(registry, '__name__') else 'registry'}") from e
 
-    except (ValueError, TypeError):
-        # Fallback for built-ins or other non-inspectable callables
-        return cls(**combined_params)
+import copy
+from . import task as task_module
+from ._globals_ import BASE_TASKS
 
+def build_task_registry(task_config: dict) -> dict:
+    """
+    Initializes a task registry from base tasks and updates/extends it
+    with a run-specific YAML configuration.
+    """
+    # Start with a deep copy of the base tasks to avoid side effects
+    final_tasks = copy.deepcopy(BASE_TASKS)
 
+    for name, config in task_config.items():
+        if "class" not in config:
+            raise ValueError(f"Task '{name}' in YAML config must specify a 'class'.")
+            
+        task_class_name = config["class"]
+        task_class = getattr(task_module, task_class_name)
+        params = config.get("params", {})
+
+        if name in final_tasks:
+            print(f"Updating task '{name}' with params: {params}")
+        else:
+            print(f"Adding new task '{name}' with params: {params}")
+
+        # Create a new instance, effectively overriding or adding the task
+        final_tasks[name] = task_class(**params)
+        final_tasks[name].name = name # Ensure the name is consistent
+
+    return final_tasks
