@@ -37,13 +37,13 @@ Open a separate terminal and run the following command from the project root dir
 ```sh
 bash mlflow.sh
 ```
-This command starts a local MLflow server, typically accessible at `http://127.0.0.1:5000`. The server needs to remain running in this terminal throughout your experiments.
+This command starts a local MLflow server, typically accessible at `http://127.0.0.1:5000`. The server needs to remain running in this terminal throughout experiments.
 
 **2. Experiment Configuration:**
-The `configs/train.yaml` file is configured to automatically connect to the MLflow database running at `sqlite:///mlflow.db`. The `tracking_uri` is set to this address, and an `experiment_name` is defined for organizing your runs.
+The `configs/train.yaml` file is configured to automatically connect to the MLflow database running at `sqlite:///mlflow.db`. The `tracking_uri` is set to this address, and an `experiment_name` is defined for organizing runs.
 
 **3. Automatic Logging:**
-When you run the training script (`scripts/train.py`), it automatically logs the following to the MLflow server:
+When the training script (`scripts/train.py`) is ran, it automatically logs the following to the MLflow server:
 *   **Parameters:** All configuration parameters used for the run.
 *   **Artifacts:** The configuration files used for the experiment.
 *   **Metrics:** Training and validation metrics (e.g., loss, Jaccard Index).
@@ -51,4 +51,4 @@ When you run the training script (`scripts/train.py`), it automatically logs the
 *   **Visualizations:** For the first batch of every validation epoch, the model generates and logs plots comparing the ground truth masks with the model's predicted masks.
 
 **4. Viewing Experiments:**
-To view your experiment runs, open your web browser and navigate to the address where the MLflow server is running (e.g., `http://127.0.0.1:5000`). Here, you can compare runs, examine parameters, metrics, artifacts, and view the logged visualizations.
+To viewexperiment runs, open web browser and navigate to the address where the MLflow server is running (e.g., `http://127.0.0.1:5000`).
